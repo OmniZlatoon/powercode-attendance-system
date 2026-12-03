@@ -4,11 +4,16 @@ This is the planned monorepo layout for the student mobile app, lecturer/admin d
 
 ```text
 powercode-attendance-system/
+|-- .github/
+|   `-- workflows/
+|       `-- ci.yml                            # Component checks and container validation
+|-- .gitignore                                # Shared local secrets and generated-output exclusions
 |-- docs/                                      # Existing project documentation
 |   `-- markdown_version/
 |       |-- Classroom Attendance SRS.md
 |       |-- Classroom Attendance Deployment Architecture and Implementation Guide.md
-|       |-- Implementation_Plan.md
+|       |-- Implementation.md
+|       |-- Mobile_App_Device_Run_Guide.md
 |       `-- Repository_Structure.md
 |
 |-- mobile-app/                                # React Native student app (TypeScript)
@@ -71,5 +76,22 @@ powercode-attendance-system/
 | Supporting layers | `backend/src/routes/`, `services/`, `middleware/`, `validators/` | Wire endpoints, implement business rules, enforce request policies, and validate inputs. |
 
 Keep SQL and domain rules out of routes and controllers. Services own business behavior; models own persistence concerns. Use parameterized queries and database constraints for data integrity.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs for pushes and pull requests targeting `main`
+or a `secondary/**` branch, and can also be started manually. It uses
+read-only repository permissions and Node.js 24.
+
+| Job | Checks |
+| --- | --- |
+| Backend | `npm ci`, TypeScript typecheck, Vitest tests, and production build |
+| Lecturer web | `npm ci` and production build |
+| Mobile app | `npm ci`, typecheck, ESLint, Jest, and an Android Metro bundle |
+| Containers | Docker Compose configuration validation and backend/dashboard image builds |
+
+This workflow provides CI validation; it does not deploy to a hosting
+environment or publish container images. A CD workflow should be added once a
+deployment target, release policy, and required credentials are selected.
 
 > **Scaffold note:** The directories are created without overwriting existing workspace content. Platform package identifiers, build files, and `docker-compose.yml` configuration should be finalized during the Day 1-5 architecture and environment setup.
