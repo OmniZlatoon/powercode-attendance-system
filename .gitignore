@@ -1,0 +1,24 @@
+# Dependencies and generated build output
+**/node_modules/
+/backend/dist/
+/lecturer-web/dist/
+/mobile-app/android/.gradle/
+/mobile-app/android/build/
+/mobile-app/android/app/build/
+/mobile-app/ios/Pods/
+/mobile-app/ios/build/
+**/coverage/
+
+# Local environment files; keep safe example files
+**/.env
+**/.env.*
+!**/.env.example
+
+# Local tooling output
+/.powernative/
+*.log
+.DS_Store
+Thumbs.db
+
+# There is no root package.json; this empty lockfile is not a project lock
+/package-lock.json
