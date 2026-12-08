@@ -105,8 +105,9 @@ verification and attendance flow is not yet available.
 | Local development | Docker Compose | Starts PostgreSQL, the API, and the lecturer web app |
 | Planned production deployment | Docker-based hosting with Caddy-managed HTTPS, as outlined in the SRS | Secure hosting for the API, web app, and database |
 
-Use Node.js **22.11 or newer** as a common development version; the mobile app
-requires it, while the backend and web packages specify Node.js 20.19 or newer.
+Use Node.js **22.12 or newer** as a common development version; the mobile app
+requires 22.11 or newer, while the backend and web packages specify Node.js
+20.19 or newer.
 
 ## Repository layout
 

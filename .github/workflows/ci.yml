@@ -33,7 +33,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v5
         with:
-          node-version: '22.11'
+          node-version: 24
           cache: npm
           cache-dependency-path: backend/package-lock.json
 
@@ -63,7 +63,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v5
         with:
-          node-version: '22.11'
+          node-version: 24
           cache: npm
           cache-dependency-path: lecturer-web/package-lock.json
 
@@ -87,7 +87,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v5
         with:
-          node-version: '22.11'
+          node-version: 24
           cache: npm
           cache-dependency-path: mobile-app/package-lock.json
 
@@ -121,13 +121,15 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            platform-tools
-            platforms;android-37
-            build-tools;37.0.0
-            ndk;27.1.12297006
-            cmake;3.22.1
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-37" \
+            "build-tools;37.0.0" \
+            "ndk;27.1.12297006" \
+            "cmake;3.22.1"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -158,7 +160,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v5
         with:
-          node-version: '22.11'
+          node-version: 24
           cache: npm
           cache-dependency-path: mobile-app/package-lock.json
 
