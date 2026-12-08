@@ -22,6 +22,7 @@ jobs:
   backend:
     name: Backend checks
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: backend
@@ -32,7 +33,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version: '22.11'
           cache: npm
           cache-dependency-path: backend/package-lock.json
 
@@ -51,6 +52,7 @@ jobs:
   lecturer-web:
     name: Lecturer web checks
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: lecturer-web
@@ -61,7 +63,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version: '22.11'
           cache: npm
           cache-dependency-path: lecturer-web/package-lock.json
 
@@ -74,6 +76,7 @@ jobs:
   mobile-app:
     name: Mobile app checks
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: mobile-app
@@ -84,7 +87,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version: '22.11'
           cache: npm
           cache-dependency-path: mobile-app/package-lock.json
 
@@ -110,9 +113,88 @@ jobs:
             --bundle-output "$RUNNER_TEMP/index.android.bundle" \
             --assets-dest "$RUNNER_TEMP/android-assets"
 
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-37
+            build-tools;37.0.0
+            ndk;27.1.12297006
+            cmake;3.22.1
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Assemble ARM64 debug APK
+        working-directory: mobile-app/android
+        run: ./gradlew --no-daemon app:assembleDebug -PreactNativeArchitectures=arm64-v8a
+
+      - name: Upload debug APK for QA
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-apk-arm64-${{ github.sha }}
+          path: mobile-app/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  mobile-ios:
+    name: iOS simulator build
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile-app
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22.11'
+          cache: npm
+          cache-dependency-path: mobile-app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Bundle iOS JavaScript
+        run: |
+          mkdir -p "$RUNNER_TEMP/ios-assets"
+          npx --no-install react-native bundle \
+            --platform ios \
+            --dev false \
+            --entry-file index.js \
+            --bundle-output "$RUNNER_TEMP/main.jsbundle" \
+            --assets-dest "$RUNNER_TEMP/ios-assets"
+
+      - name: Install CocoaPods dependencies
+        working-directory: mobile-app/ios
+        run: pod install
+
+      - name: Build iOS simulator app
+        run: |
+          xcodebuild \
+            -workspace ios/PowerCodeAttendance.xcworkspace \
+            -scheme HelloWorld \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/ios-derived-data" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
   containers:
     name: Compose and container builds
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@v5

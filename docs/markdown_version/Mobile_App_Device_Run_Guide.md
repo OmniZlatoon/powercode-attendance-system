@@ -97,7 +97,7 @@ If only one Android device is connected, this shorter form normally selects it
 automatically:
 
 ```powershell
-npm run android -- --no-packager
+npm run android:device
 ```
 
 Keep both the Metro terminal and the Android build terminal available while

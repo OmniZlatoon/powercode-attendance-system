@@ -7,7 +7,7 @@ function App() {
       <StatusBar barStyle="dark-content" />
       <View style={styles.page}>
         <Text style={styles.eyebrow}>POWERCODE ATTENDANCE</Text>
-        <Text style={styles.title}>Student app</Text>
+        <Text style={styles.title}>Vision</Text>
         <Text style={styles.description}>
           The React Native environment is ready. Attendance features will be
           added against the agreed API and native biometric module.
@@ -32,7 +32,7 @@ const styles = StyleSheet.create({
   },
   title: {
     marginTop: 12,
-    color: '#111111',
+    color: '#971515',
     fontSize: 32,
     fontWeight: '700',
   },

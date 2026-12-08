@@ -19,3 +19,22 @@ buildscript {
 }
 
 apply plugin: "com.facebook.react.rootproject"
+
+// Keep generated C++ object paths below Windows' MAX_PATH limit.
+gradle.beforeProject { subproject ->
+    def stagingPath = [
+        "react-native-mmkv": "cxx/mmkv",
+        "react-native-nitro-image": "cxx/ni",
+        "react-native-vision-camera": "cxx/vc"
+    ][subproject.name]
+    if (stagingPath) {
+        subproject.plugins.withId("com.android.library") {
+            if (System.getProperty("os.name").toLowerCase().contains("windows")) {
+                subproject.androidComponents.finalizeDsl { androidDsl ->
+                    androidDsl.externalNativeBuild.cmake.buildStagingDirectory =
+                        new File(gradle.gradleUserHomeDir, stagingPath)
+                }
+            }
+        }
+    }
+}
