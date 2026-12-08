@@ -137,7 +137,7 @@ jobs:
 
       - name: Assemble ARM64 debug APK
         working-directory: mobile-app/android
-        run: ./gradlew --no-daemon app:assembleDebug -PreactNativeArchitectures=arm64-v8a
+        run: bash ./gradlew --no-daemon app:assembleDebug -PreactNativeArchitectures=arm64-v8a
 
       - name: Upload debug APK for QA
         uses: actions/upload-artifact@v4
