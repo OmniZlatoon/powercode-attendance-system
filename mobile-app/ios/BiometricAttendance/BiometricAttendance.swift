@@ -130,14 +130,20 @@ class BiometricAttendance: NSObject {
     if status == errSecItemNotFound {
       return nil
     }
-    guard status == errSecSuccess, let privateKey = item as? SecKey else {
+    guard status == errSecSuccess, let item else {
       throw nativeError(
         code: status == errSecInteractionNotAllowed ? "KEY_INVALIDATED" : "KEYCHAIN_READ_FAILED",
         message: "The existing Secure Enclave key could not be accessed.",
         underlying: keychainError(status)
       )
     }
-    return privateKey
+    guard CFGetTypeID(item) == SecKeyGetTypeID() else {
+      throw nativeError(
+        code: "KEYCHAIN_READ_FAILED",
+        message: "The keychain returned an unexpected item type."
+      )
+    }
+    return item as! SecKey
   }
 
   private static func createKey() throws -> SecKey {
