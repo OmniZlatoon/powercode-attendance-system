@@ -1,20 +1,39 @@
 import 'dotenv/config';
 import { createApp } from './app';
 import { pool } from './db/pool';
+import { runMigrations } from './db/migrate';
 
 const port = Number(process.env.PORT ?? 4000);
 const app = createApp();
 
-const server = app.listen(port, '0.0.0.0', () => {
-  console.log(`PowerCode Attendance API listening on port ${port}`);
-});
-
-function shutdown(signal: string): void {
-  console.log(`Received ${signal}; shutting down API`);
-  server.close(() => {
-    void pool.end().then(() => process.exit(0));
+async function start(): Promise<void> {
+  await runMigrations();
+  const server = app.listen(port, '0.0.0.0', () => {
+    console.log(`PowerCode Attendance API listening on port ${port}`);
   });
+
+  let isShuttingDown = false;
+  const shutdown = (signal: string): void => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+    console.log(`Received ${signal}; shutting down API`);
+    server.close((error) => {
+      if (error) {
+        console.error('HTTP server shutdown failed', error);
+        process.exitCode = 1;
+      }
+      void pool.end().catch((poolError: unknown) => {
+        console.error('Database pool shutdown failed', poolError);
+        process.exitCode = 1;
+      });
+    });
+  };
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
 }
 
-process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));
+void start().catch((error: unknown) => {
+  console.error('Backend startup failed', error);
+  process.exitCode = 1;
+});

@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
 import { pool } from '../src/db/pool';
 
@@ -7,6 +7,11 @@ const app = createApp();
 
 afterAll(async () => {
   await pool.end();
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 describe('health endpoint', () => {
@@ -19,6 +24,77 @@ describe('health endpoint', () => {
 
   it('returns 404 for an unknown API route', async () => {
     const response = await request(app).get('/api/unknown');
+
+    expect(response.status).toBe(404);
+  });
+
+  it('serves one OpenAPI document containing each service contract', async () => {
+    const response = await request(app).get('/api/openapi.json');
+
+    expect(response.status).toBe(200);
+    expect(response.body.paths).toMatchObject({
+      '/auth/student/register': { post: { 'x-implementation-status': 'planned' } },
+      '/departments': { get: { operationId: 'listDepartments' } },
+      '/biometric/devices': { post: { 'x-implementation-status': 'planned' } },
+      '/sessions': { post: { 'x-implementation-status': 'planned' } },
+      '/attendance/verify': { post: { 'x-implementation-status': 'planned' } },
+      '/audit': { get: { 'x-implementation-status': 'planned' } },
+    });
+    expect(response.body.paths['/sessions/{id}/close'].patch).toMatchObject({
+      'x-required-access': 'LECTURER',
+      parameters: [{ name: 'id', in: 'path', required: true }],
+    });
+
+    const documentedPaths = response.body.paths as Record<
+      string,
+      Record<string, { parameters?: Array<{ name: string }> }>
+    >;
+    for (const [path, pathItem] of Object.entries(documentedPaths)) {
+      const placeholders = [...path.matchAll(/\{([^}]+)\}/g)].map((match) => match[1]);
+      for (const operation of Object.values(pathItem)) {
+        const parameters = operation.parameters?.map(({ name }) => name) ?? [];
+        expect(parameters).toEqual(expect.arrayContaining(placeholders));
+      }
+    }
+  });
+
+  it('serves Swagger UI without an external validator or persisted bearer token', async () => {
+    const response = await request(app).get('/api/docs/');
+    const initialization = await request(app).get('/api/docs/swagger-ui-init.js');
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('Swagger UI');
+    expect(response.text).not.toContain('validator.swagger.io');
+    expect(initialization.status).toBe(200);
+    expect(initialization.text).not.toContain('validator.swagger.io');
+    expect(initialization.text).toMatch(/"validatorUrl":\s*null/);
+    expect(initialization.text).toMatch(/"persistAuthorization":\s*false/);
+  });
+
+  it('returns an explicit 501 response for routes that are not implemented', async () => {
+    const response = await request(app).post('/api/attendance/verify');
+
+    expect(response.status).toBe(501);
+    expect(response.body.error.code).toBe('NOT_IMPLEMENTED');
+  });
+
+  it('returns a safe client error for malformed JSON', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const response = await request(app)
+      .post('/api/attendance/verify')
+      .set('content-type', 'application/json')
+      .send('{"private":"value"');
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('BAD_REQUEST');
+    expect(JSON.stringify(log.mock.calls)).not.toContain('private');
+  });
+
+  it('does not expose Swagger UI in production unless explicitly enabled', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('SWAGGER_ENABLED', 'false');
+
+    const response = await request(createApp()).get('/api/openapi.json');
 
     expect(response.status).toBe(404);
   });

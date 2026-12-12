@@ -29,13 +29,19 @@ The Android emulator API URL defaults to `http://10.0.2.2:4000/api`; iOS simulat
 
 On macOS, install the iOS native dependencies using the repository's Xcode/CocoaPods workflow, then run `npm start` and `npm run ios`.
 
-The camera, location, network-state, secure-storage, and encrypted-store packages are installed as foundations. The attendance screens, biometric TurboModule implementation, production API, and platform-specific permission policies are not implemented yet.
+The camera, location, network-state, secure-storage, and encrypted-store packages are installed as foundations. Attendance screens, attendance signing, the production API, and platform-specific permission policies are not implemented yet. Native biometric availability and local P-256 device-key registration are implemented; the backend enrollment challenge and public-key registration flow are not.
 
 ## Biometric availability
 
 `checkBiometricAvailability()` in `src/native/biometricAttendance.ts` queries the native module. Android checks only `BIOMETRIC_STRONG`; iOS checks `deviceOwnerAuthenticationWithBiometrics`, which does not offer a device-passcode fallback. The check does not show an authentication prompt or sign a key. The later key-signing implementation must independently enforce biometric-only access.
 
 Android reports whether a strong biometric is supported, enrolled, or temporarily unavailable. iOS reports biometric availability through LocalAuthentication; iOS does not expose Android's Class 3 classification as a directly comparable API.
+
+## Device key registration
+
+`registerDevice()` in `src/native/biometricAttendance.ts` asks the existing native module to create or return the device's non-exportable ECDSA P-256 public-key metadata. Android stores a per-install key in Android Keystore and reports its TEE/StrongBox security level. iOS stores the key in Secure Enclave with `WhenUnlockedThisDeviceOnly` and `.biometryCurrentSet` access control. Both use a biometric-only policy and return the public key as base64 SubjectPublicKeyInfo DER; neither returns or logs private-key or biometric data. The operation does not display an authentication prompt or contact the server.
+
+The backend enrollment challenge, attestation-chain handling, and `POST /api/biometric/devices` request are separate integration work. See [P3-01 implementation and test notes](./docs/biometric-device-key-generation.md).
 
 ## Android build documentation
 
