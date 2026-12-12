@@ -63,21 +63,36 @@ flowchart LR
     Dashboard --> Projector
   end
 
-  API["REST API<br/>Node.js + Express"]
-  Verify["Token, signature, role<br/>and presence verification"]
-  DB[("PostgreSQL")]
+  subgraph Backend["One Node.js / Express process"]
+    API["API composition root"]
+    Identity["Identity service<br/>MVC"]
+    Academic["Academic service<br/>MVC"]
+    Devices["Biometric devices service<br/>MVC"]
+    Sessions["Class sessions service<br/>MVC"]
+    Attendance["Attendance service<br/>MVC"]
+    Audit["Audit service<br/>MVC"]
+    API --> Identity
+    API --> Academic
+    API --> Devices
+    API --> Sessions
+    API --> Attendance
+    API --> Audit
+  end
+  DB[("One PostgreSQL database<br/>service-owned schemas")]
 
-  App -->|"HTTPS: challenge and signed check-in"| API
-  Queue -->|"Campus-gated sync"| API
-  Dashboard -->|"HTTPS: sessions, rosters, reviews"| API
-  API -->|"Session QR token and attendance data"| Dashboard
+  App -->|"HTTPS: challenge and signed check-in"| Backend
+  Queue -->|"Campus-gated sync"| Backend
+  Dashboard -->|"HTTPS: sessions, rosters, reviews"| Backend
+  Backend -->|"Session QR token and attendance data"| Dashboard
   Projector -->|"QR scan"| App
-  API --> Verify --> DB
+  Backend --> DB
 ```
 
 The diagram represents the **SRS target architecture**. In the current
-repository, only the foundations described below are implemented; the full
-verification and attendance flow is not yet available.
+repository, all backend modules are composed into one Express process (a
+modular monolith, not separately deployed microservices). The service MVC
+boundaries and database schemas are established; most business workflows are
+still planned work.
 
 ### Target check-in flow
 
@@ -100,7 +115,7 @@ verification and attendance flow is not yet available.
 | Student mobile app | React Native 0.88, React, TypeScript; Kotlin on Android and Swift on iOS | Student check-in, QR scanning, sensor access, native biometric operations, and offline storage |
 | Mobile device integrations | Vision Camera, geolocation service, NetInfo, MMKV, React Native Keychain | Camera/location/network foundations and local data handling; installed libraries do not imply that the attendance workflows are complete |
 | Lecturer/admin web app | React 19, TypeScript, Vite, Tailwind CSS, `qrcode.react` | Staff session management, QR projection, roster/review workflows, and administration |
-| Backend API | Node.js, Express 5, TypeScript, `pg` | Authentication, authorization, attendance verification, and integration with PostgreSQL |
+| Backend API | Node.js, Express 5, TypeScript, `pg`, Swagger UI / OpenAPI | One-process modular monolith; domain MVC services share PostgreSQL connectivity and publish one API contract |
 | Database | PostgreSQL 16 | Target normalized academic, device, session, attendance, and audit data |
 | Local development | Docker Compose | Starts PostgreSQL, the API, and the lecturer web app |
 | Planned production deployment | Docker-based hosting with Caddy-managed HTTPS, as outlined in the SRS | Secure hosting for the API, web app, and database |
@@ -113,7 +128,7 @@ requires 22.11 or newer, while the backend and web packages specify Node.js
 
 ```text
 .
-├── backend/       Express API, PostgreSQL connection, health endpoints, tests
+├── backend/       Express modular monolith, service MVCs, migrations, Swagger UI
 ├── lecturer-web/  React/Vite staff dashboard foundation
 ├── mobile-app/    React Native app and Android/iOS native foundations
 ├── docs/          SRS and project documentation
@@ -123,22 +138,58 @@ requires 22.11 or newer, while the backend and web packages specify Node.js
 Each application has its own `package.json` and npm scripts; there is no
 root-level npm workspace command.
 
+### Backend service modules
+
+The backend is organized as a single deployable process with domain MVC
+boundaries:
+
+| Service | Responsibility | PostgreSQL schema |
+|---|---|---|
+| Identity | Student/staff accounts, authentication, and staff governance | `identity` |
+| Academic | Departments, courses, and lecturer/course assignments | `academic` |
+| Devices | Biometric device enrollment, key bindings, and revocation | `devices` |
+| Sessions | Lecturer-owned class sessions and rotating QR tokens | `sessions` |
+| Attendance | Challenges, check-in verification, reviews, and exceptions | `attendance` |
+| Audit | Append-only security and governance events | `audit` |
+| Health | Liveness and readiness endpoints | Shared database probe |
+
+Each domain module keeps `models/`, `controllers/`, and `routes/` under
+`backend/src/services/<service>/`. The central Express app composes the routers;
+the services share one connection pool and run together. Service schemas are
+logical data ownership boundaries in one PostgreSQL database, not independent
+databases or separate processes.
+
 ## Current implementation
 
 The codebase is at the foundation/scaffolding stage:
 
-- **Backend:** Express app with Helmet, CORS, JSON parsing, and
-  `GET /api/health` and `GET /api/health/ready` endpoints. The readiness check
-  tests the PostgreSQL connection. Business APIs, authentication, attendance
-  verification, and the SRS database migrations remain to be implemented.
+- **Backend:** One Express process composes the Identity, Academic, Devices,
+  Sessions, Attendance, Audit, and Health services. Each service has its own
+  `models/`, `controllers/`, and `routes/` directories. Health and department
+  listing are implemented. The other SRS endpoints are registered as explicit
+  `501 NOT_IMPLEMENTED` responses rather than success-shaped placeholders;
+  authentication, authorization, and attendance verification still need
+  implementation and security testing.
+- **Database:** The corrected
+  [`Database_Schema_V1.2.sql`](backend/src/db/migrations/Database_Schema_V1.2.sql)
+  baseline is applied by the backend migration runner at startup. Tables are
+  organized into `identity`, `academic`, `devices`, `sessions`, `attendance`,
+  and `audit` schemas in the same PostgreSQL database. The migration preserves
+  existing rows while aligning session ownership and audit actor types with
+  the SRS. Database changes are forward-only to prevent accidental data loss.
+- **API documentation:** Swagger UI is available at
+  <http://localhost:4000/api/docs> in development, with the combined OpenAPI
+  document at <http://localhost:4000/api/openapi.json>. Planned endpoints are
+  explicitly marked in the specification. Documentation is disabled in
+  production by default; only enable it behind an access-control layer.
 - **Lecturer web:** A React/Vite placeholder page displays backend health
   status. Session control, QR projection, reviews, and admin workflows are not
   implemented yet.
 - **Mobile app:** A React Native shell is in place. The Android and iOS native
   bridges currently report biometric availability; they do not yet create
   hardware keys, prompt for check-in signing, or submit attendance.
-- **Database and local stack:** Docker Compose starts PostgreSQL 16, the API,
-  and the web app. The attendance schema and migrations are not yet present.
+- **Local stack:** Docker Compose starts PostgreSQL 16, the API, and the web
+  app. The backend applies pending service-schema migrations before listening.
 
 ## Getting started
 
@@ -237,7 +288,8 @@ It is a proposed delivery roadmap, not a statement that these features are
 already complete.
 
 1. **Foundation and contracts:** Finalize the normalized PostgreSQL schema,
-   migrations, student/staff identity separation, role model, and API contracts.
+   student/staff identity separation, course assignments, role model, and API
+   contracts; complete the planned backend service handlers and authorization.
 2. **Native device binding:** Implement biometric-only key creation and
    signing on Android and iOS, then register/revoke device public keys.
 3. **Online attendance:** Build student onboarding, staff authentication,

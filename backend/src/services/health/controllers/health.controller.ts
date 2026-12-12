@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { checkDatabaseConnection } from '../services/health.service';
+import { checkDatabaseConnection } from '../models/health.model';
 
 export function getHealth(_request: Request, response: Response): void {
   response.status(200).json({ status: 'ok', service: 'backend' });
