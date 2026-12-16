@@ -62,5 +62,29 @@ export const openApiDocument = {
         bearerFormat: 'JWT',
       },
     },
+    schemas: {
+      StudentProfile: {
+        type: 'object',
+        required: [
+          'matricule_number',
+          'fullname',
+          'email',
+          'department_id',
+          'department_name',
+          'level',
+        ],
+        properties: {
+          matricule_number: {
+            type: 'string',
+            pattern: '^LMUI-[0-9]{2}-[0-9]{4}$',
+          },
+          fullname: { type: 'string' },
+          email: { type: 'string', format: 'email' },
+          department_id: { type: 'string' },
+          department_name: { type: 'string' },
+          level: { type: 'integer', enum: [200, 300, 400, 600] },
+        },
+      },
+    },
   },
 };

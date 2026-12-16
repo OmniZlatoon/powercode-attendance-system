@@ -1,13 +1,23 @@
 import request from 'supertest';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../db/pool', () => ({
   pool: { query: vi.fn(), end: vi.fn() },
 }));
 
 import { createApp } from '../../../app';
+import { createStaffAccessToken } from '../../identity/models/access-token';
 
 const app = createApp();
+
+beforeEach(() => {
+  vi.stubEnv('JWT_SECRET', 'sessions-test-secret-with-at-least-thirty-two-characters');
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 describe('session security requirements', () => {
   it('does not expose SQL injection input in session responses', async () => {
@@ -34,11 +44,24 @@ describe('session security requirements', () => {
     expect(response.status).not.toBe(200);
   });
 
-  it('does not accept a forged lecturer owner in planned session creation', async () => {
+  it('rejects a client-supplied lecturer owner', async () => {
+    const token = createStaffAccessToken({
+      staff_id: '20',
+      role: 'LECTURER',
+    }).token;
     const response = await request(app)
       .post('/api/sessions')
-      .send({ staff_id: '1', course_id: '400' });
+      .set('authorization', `Bearer ${token}`)
+      .send({
+        course_id: '400',
+        staff_id: '1',
+        room_lat: 4.156,
+        room_lng: 9.231,
+        geofence_radius_m: 40,
+        wifi_subnet: '10.20.0.0/16',
+      });
 
-    expect(response.status).toBe(501);
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('INVALID_SESSION_INPUT');
   });
 });

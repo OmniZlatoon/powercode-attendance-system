@@ -21,18 +21,18 @@ describe('academic OpenAPI contract', () => {
       'x-required-access': 'PUBLIC',
       responses: {
         '200': expect.any(Object),
-        '503': expect.any(Object),
+        '500': expect.any(Object),
       },
     });
   });
 
-  it('documents department creation as an implemented super-admin operation', async () => {
+  it('documents department creation as an implemented admin operation', async () => {
     const response = await request(app).get('/api/openapi.json');
 
     expect(response.status).toBe(200);
     expect(response.body.paths['/departments'].post).toMatchObject({
       operationId: 'createDepartment',
-      'x-required-access': 'SUPER_ADMIN',
+      'x-required-access': 'ADMIN_OR_SUPER_ADMIN',
       'x-implementation-status': 'implemented',
     });
   });

@@ -10,7 +10,7 @@ import { createApp } from '../../../app';
 const app = createApp();
 
 describe('offline attendance synchronization requirements', () => {
-  it('does not accept offline campus synchronization before implementation', async () => {
+  it('fails closed when the authorized campus baseline is missing', async () => {
     const response = await request(app)
       .post('/api/attendance/verify')
       .send({
@@ -19,7 +19,8 @@ describe('offline attendance synchronization requirements', () => {
         source_ip: '10.0.0.10',
       });
 
-    expect(response.status).toBe(501);
+    expect(response.status).toBe(503);
+    expect(response.body.error.code).toBe('CAMPUS_BASELINE_NOT_CONFIGURED');
   });
 
   it('does not accept manual exception as an ordinary verification', async () => {

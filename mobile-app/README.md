@@ -29,7 +29,73 @@ The Android emulator API URL defaults to `http://10.0.2.2:4000/api`; iOS simulat
 
 On macOS, install the iOS native dependencies using the repository's Xcode/CocoaPods workflow, then run `npm start` and `npm run ios`.
 
-The camera, location, network-state, secure-storage, and encrypted-store packages are installed as foundations. Attendance screens, attendance signing, the production API, and platform-specific permission policies are not implemented yet. Native biometric availability and local P-256 device-key registration are implemented; the backend enrollment challenge and public-key registration flow are not.
+## Student onboarding and session
+
+The current app implements the student onboarding flow against the backend:
+
+1. Create an account with name, university email, password, department, and
+   academic level (200, 300, 400, or 600). The backend generates the
+   `LMUI-YY-NNNN` matricule; the client never chooses or submits it.
+2. Continue through the **simulated** device-binding screen. This demo step
+   does not request biometrics, create a device key, or register a device.
+3. Sign in with the generated matricule or university email. The token is
+   stored with `react-native-keychain` using device-only accessibility; the
+   app restores the session through `GET /api/auth/student/me`.
+4. Open the student dashboard with Scan QR, Sync Queue, and History tabs. Their
+   records are sample data only; camera capture, attendance submission, GPS /
+   Wi-Fi verification, and queue synchronization are not connected.
+
+The onboarding and dashboard share the Firebase-inspired palette in
+`src/theme.ts`. Text uses Android's native sans-serif and iOS's system font;
+Google Sans assets are not bundled. Onboarding fields use restrained 1 px
+grey borders and compact, consistent control sizing. Switching between
+Sign In and Create Account uses a short, direction-aware slide-in transition.
+
+The mobile API client calls `GET /api/departments`,
+`POST /api/auth/student/register`, `POST /api/auth/student/login`, and
+`GET /api/auth/student/me`. Requests have a 15-second timeout and validate
+response shapes before data is used. The department list is public for
+onboarding; the backend seeds `SOFTWARE ENGINEERING` when it is not already
+present. Department creation is restricted to `ADMIN` and `SUPER_ADMIN`.
+
+The API origin is supplied through the ignored local `mobile-app/.env` file,
+not embedded in the API client. For local testing through ngrok:
+
+1. Start the backend on port `4000`, then run `ngrok http 4000`.
+2. Copy `.env.example` to `.env` and set `MOBILE_API_ORIGIN` to the HTTPS
+   origin ngrok prints, without a path or trailing `/api`.
+3. Restart Metro with `npm start -- --reset-cache` so the build-time
+   configuration is reloaded.
+
+The client validates the origin and appends `/api`. Public tunnel URLs must use
+HTTPS; plain HTTP is accepted only for local loopback development. Never commit
+the actual tunnel URL, use real student data over a temporary tunnel, or ship
+the development endpoint in a production build. React Native requests do not
+use browser CORS; the backend's exact `ALLOWED_ORIGINS` list is for browser
+clients, not a substitute for API authentication or network security.
+
+The dashboard uses Material Icons in its bottom navigation and scanner preview.
+Its pages can be changed by tapping a tab or swiping horizontally; vertical
+scrolling remains available within each page. The icon font is a native asset,
+so rebuild the Android app to include it. For iOS, the font is registered in
+`ios/PowerCodeAttendance/Info.plist`; run CocoaPods and rebuild on macOS.
+
+Native biometric availability and local P-256 device-key registration are
+implemented in the existing native module. They are intentionally not called
+by the mock onboarding flow. The backend enrollment challenge and public-key
+registration flow are not implemented.
+
+## Validate the mobile app
+
+```powershell
+npm run typecheck
+npm test -- --runInBand
+npm run lint
+```
+
+The project already has `zustand` and `react-native-keychain` installed. Zustand
+owns cross-screen authentication/session state; short-lived form and demo-tab
+state stays within its screen.
 
 ## Biometric availability
 

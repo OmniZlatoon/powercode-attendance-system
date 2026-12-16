@@ -86,7 +86,7 @@ describe('academic department endpoints', () => {
       .send({ dept_name: 'Computer Science' });
 
     expect(response.status).toBe(201);
-    expect(response.body.department).toEqual({
+    expect(response.body.data).toEqual({
       dept_id: '9',
       dept_name: 'Computer Science',
     });

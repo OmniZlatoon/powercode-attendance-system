@@ -18,7 +18,7 @@ describe('session ownership and role requirements', () => {
   it('does not allow unauthenticated session creation', async () => {
     const response = await request(app).post('/api/sessions').send({});
 
-    expect(response.status).toBe(501);
+    expect(response.status).toBe(401);
   });
 
   it('does not implement lecturer QR generation yet', async () => {

@@ -53,12 +53,75 @@ Run the API in development, then open:
 - Swagger UI: <http://localhost:4000/api/docs>
 - OpenAPI JSON: <http://localhost:4000/api/openapi.json>
 
-The OpenAPI document aggregates the SRS endpoint contracts. Health, department
-listing, staff authentication (`POST /api/auth/login`), and staff account
-creation (`POST /api/staff`) are implemented. Other documented routes are
-visible with `x-implementation-status: planned` and return an explicit HTTP
-501 response; they do not simulate successful writes or authentication. Do
-not deploy these planned routes as production features.
+The OpenAPI document aggregates the SRS endpoint contracts. Health, public
+department listing, role-protected department creation, student
+registration/login/profile retrieval, staff authentication
+(`POST /api/auth/login`), staff account creation (`POST /api/staff`), and
+lecturer session creation (`POST /api/sessions`) are implemented. Session
+creation requires an active lecturer assigned to the requested course,
+validates the lecture-hall coordinates and 30–50 m radius, and restricts the
+configured session subnet to the approved campus CIDRs. Unimplemented
+documented routes return an explicit HTTP 501 response; they do not simulate
+successful writes or authentication. In particular, attendance verification
+is still unimplemented and cannot create attendance records.
+Offline-sync requests to that route are first rejected unless the server-
+observed client IP belongs to the configured campus CIDRs.
+
+### Campus Wi-Fi and trusted proxy configuration
+
+The backend expects the verified baseline at runtime through
+`CAMPUS_WIFI_BASELINE_JSON`. Its shape is:
+
+```json
+{
+  "networks": [
+    {
+      "ssid": "<exact surveyed SSID>",
+      "bssids": ["<approved access-point BSSID>"],
+      "cidrs": ["<approved campus CIDR>"]
+    }
+  ]
+}
+```
+
+Replace every placeholder with values confirmed by an authorized campus
+survey or network administrator. Do not invent values, scan networks without
+authorization, or commit actual SSIDs, BSSIDs, or campus ranges. Keep the JSON
+in the ignored local `backend/.env` or protected deployment configuration.
+Development may start without the baseline, but session creation and offline
+campus-sync checks then return HTTP 503. Production startup requires the
+baseline and validates its CIDRs against PostgreSQL.
+
+The API uses Express's server-observed `request.ip` for the offline campus gate.
+When deployed behind a reverse proxy, set `TRUSTED_PROXY_CIDRS` to the exact
+proxy address ranges and restrict network access so clients cannot connect
+directly from those ranges. Do not use a hop count or trust client-supplied
+`X-Forwarded-For`; the legacy `TRUST_PROXY=true` setting without explicit
+trusted CIDRs fails startup. With no trusted proxy ranges configured, forwarded
+headers are ignored.
+
+For temporary mobile testing, run the API locally and expose only its API port
+with `ngrok http 4000`. Configure the ngrok HTTPS origin in the mobile app's
+ignored `.env` file as `MOBILE_API_ORIGIN`; the mobile client appends `/api`.
+`ALLOWED_ORIGINS` is a comma-separated exact-origin allowlist for browser
+clients and rejects wildcards, paths, and credentials. The legacy singular
+`ALLOWED_ORIGIN` setting remains supported. Native React Native requests are
+not subject to browser CORS.
+
+A tunnel makes the development API publicly reachable. Use test accounts and
+non-sensitive data, keep the backend's authentication and rate limits enabled,
+and set `SWAGGER_ENABLED=false` while exposing the development server if its
+interactive documentation is not needed. Do not broaden trusted proxy ranges
+for ngrok. Only configure `TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128` if logs
+confirm the local ngrok agent is the direct loopback peer and the campus
+offline gate requires the original client address.
+
+Student-supplied SSID/BSSID values are corroborative only; a matching claim
+cannot override an off-campus server-observed IP. The presence evaluator
+returns only verification flags and a verdict; it neither persists nor logs
+student coordinates or raw Wi-Fi metadata. Lecture-hall coordinates and the
+expected subnet are session setup data and are stored in the existing session
+table.
 
 Staff sign-in accepts institutional email and password for `LECTURER`,
 `ADMIN`, and `SUPER_ADMIN` accounts. Incorrect credentials return the same
@@ -67,6 +130,24 @@ mobile-app sign-in instruction. Creating staff accounts requires a valid
 bearer token: `ADMIN` may create `LECTURER` accounts only, while
 `SUPER_ADMIN` may create any staff role. Lecturers cannot create staff
 accounts; staff listing and role changes remain `SUPER_ADMIN`-only.
+
+Student registration is public at `POST /api/auth/student/register`. The server
+generates the matricule as `LMUI-YY-NNNN`, where `YY` is the current UTC year
+and `NNNN` is an atomic annual counter; clients must not submit a matricule.
+Registration requires a name, university email, password of at least 12
+characters, existing department ID, and level 200, 300, 400, or 600. It returns
+the generated profile but does not issue a token. Students then sign in using
+either their email or matricule at `POST /api/auth/student/login`; a
+student-scoped bearer token can read `GET /api/auth/student/me`. Student
+credentials and tokens are not accepted by staff-only routes.
+
+`GET /api/departments` returns `{ "data": [{ "dept_id": "...", "dept_name": "..." }] }`
+without authentication for mobile student onboarding. `POST /api/departments`
+requires an `ADMIN` or `SUPER_ADMIN` bearer token and a `dept_name` of 1–150
+characters; it returns the new department with HTTP 201 and records an audit
+event. Names are unique case-insensitively. The initial migration seeds
+`SOFTWARE ENGINEERING` when it is not already present; on an empty database it
+receives the first generated department ID.
 
 Staff and student password columns must contain salted scrypt hashes in the
 `scrypt$16384$8$1$<salt>$<derived-key>` format produced by the Identity
@@ -87,6 +168,11 @@ database, places tables in service-owned PostgreSQL schemas, and preserves
 tables/rows when upgrading the earlier flat `public` layout. It also aligns
 session ownership with `staff_id`, adds staff activation/creation metadata and
 lecturer-course assignments, and permits `SYSTEM` audit actors.
+The `002_student_matricule_counters.js` migration creates and seeds the
+transaction-safe annual matricule counter from existing IDs in the
+`LMUI-YY-NNNN` format. The `003_seed_software_engineering_department.js`
+migration adds case-insensitive department-name uniqueness and inserts the
+initial `SOFTWARE ENGINEERING` department without renumbering existing rows.
 
 Migrations run automatically before the server starts. To run them explicitly
 from this directory:

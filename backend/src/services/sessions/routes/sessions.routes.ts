@@ -1,9 +1,11 @@
 import { Router } from 'express';
-import { handleSessionRequest } from '../controllers/sessions.controller';
+import { requireStaffRoles } from '../../identity/middleware/staff-auth.middleware';
+import { createSession } from '../controllers/sessions.controller';
+import { notImplemented } from '../../../middleware/not-implemented.controller';
 
 export const sessionsRoutes = Router();
 
-sessionsRoutes.post('/sessions', handleSessionRequest);
-sessionsRoutes.post('/sessions/:id/qr-token', handleSessionRequest);
-sessionsRoutes.patch('/sessions/:id/close', handleSessionRequest);
-sessionsRoutes.get('/sessions/:id/attendance', handleSessionRequest);
+sessionsRoutes.post('/sessions', requireStaffRoles('LECTURER'), createSession);
+sessionsRoutes.post('/sessions/:id/qr-token', notImplemented);
+sessionsRoutes.patch('/sessions/:id/close', notImplemented);
+sessionsRoutes.get('/sessions/:id/attendance', notImplemented);

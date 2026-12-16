@@ -28,17 +28,43 @@ describe('health endpoint', () => {
     expect(response.status).toBe(404);
   });
 
+  it('allows only exact origins from the configured CORS list', async () => {
+    vi.stubEnv(
+      'ALLOWED_ORIGINS',
+      'http://localhost:5173,https://mobile.example.test',
+    );
+    const configuredApp = createApp();
+    const allowed = await request(configuredApp)
+      .get('/api/health')
+      .set('Origin', 'https://mobile.example.test');
+    const denied = await request(configuredApp)
+      .get('/api/health')
+      .set('Origin', 'https://unexpected.example.test');
+
+    expect(allowed.headers['access-control-allow-origin']).toBe(
+      'https://mobile.example.test',
+    );
+    expect(denied.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
   it('serves one OpenAPI document containing each service contract', async () => {
     const response = await request(app).get('/api/openapi.json');
 
     expect(response.status).toBe(200);
     expect(response.body.paths).toMatchObject({
-      '/auth/student/register': { post: { 'x-implementation-status': 'planned' } },
+      '/auth/student/register': {
+        post: { 'x-implementation-status': 'implemented' },
+      },
       '/departments': { get: { operationId: 'listDepartments' } },
       '/biometric/devices': { post: { 'x-implementation-status': 'planned' } },
-      '/sessions': { post: { 'x-implementation-status': 'planned' } },
+      '/sessions': { post: { 'x-implementation-status': 'implemented' } },
       '/attendance/verify': { post: { 'x-implementation-status': 'planned' } },
       '/audit': { get: { 'x-implementation-status': 'planned' } },
+    });
+    expect(response.body.paths['/departments'].post).toMatchObject({
+      operationId: 'createDepartment',
+      'x-required-access': 'ADMIN_OR_SUPER_ADMIN',
+      'x-implementation-status': 'implemented',
     });
     expect(response.body.paths['/sessions/{id}/close'].patch).toMatchObject({
       'x-required-access': 'LECTURER',
@@ -50,7 +76,9 @@ describe('health endpoint', () => {
       Record<string, { parameters?: Array<{ name: string }> }>
     >;
     for (const [path, pathItem] of Object.entries(documentedPaths)) {
-      const placeholders = [...path.matchAll(/\{([^}]+)\}/g)].map((match) => match[1]);
+      const placeholders = [...path.matchAll(/\{([^}]+)\}/g)].map(
+        match => match[1],
+      );
       for (const operation of Object.values(pathItem)) {
         const parameters = operation.parameters?.map(({ name }) => name) ?? [];
         expect(parameters).toEqual(expect.arrayContaining(placeholders));
@@ -60,7 +88,9 @@ describe('health endpoint', () => {
 
   it('serves Swagger UI without an external validator or persisted bearer token', async () => {
     const response = await request(app).get('/api/docs/');
-    const initialization = await request(app).get('/api/docs/swagger-ui-init.js');
+    const initialization = await request(app).get(
+      '/api/docs/swagger-ui-init.js',
+    );
 
     expect(response.status).toBe(200);
     expect(response.text).toContain('Swagger UI');

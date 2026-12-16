@@ -17,7 +17,7 @@ export const academicRoutes = Router();
 academicRoutes.get('/departments', getDepartments);
 academicRoutes.post(
   '/departments',
-  requireStaffRoles('SUPER_ADMIN'),
+  requireStaffRoles('ADMIN', 'SUPER_ADMIN'),
   createDepartmentController,
 );
 academicRoutes.get('/courses', requireStaffOrStudent(), getCourses);

@@ -81,6 +81,30 @@ export function createStaffAccessToken(
   };
 }
 
+export function createStudentAccessToken(
+  matriculeNumber: string,
+  now = Math.floor(Date.now() / 1000),
+): { token: string; expiresIn: number } {
+  const header = encodeJson({ alg: 'HS256', typ: 'JWT' });
+  const payload = encodeJson({
+    sub: matriculeNumber,
+    matricule_number: matriculeNumber,
+    principalType: 'STUDENT',
+    role: 'STUDENT',
+    iss: TOKEN_ISSUER,
+    aud: TOKEN_AUDIENCE,
+    iat: now,
+    exp: now + TOKEN_LIFETIME_SECONDS,
+  });
+  const signingInput = `${header}.${payload}`;
+  const signature = sign(signingInput).toString('base64url');
+
+  return {
+    token: `${signingInput}.${signature}`,
+    expiresIn: TOKEN_LIFETIME_SECONDS,
+  };
+}
+
 export function verifyAccessToken(
   token: string,
   now = Math.floor(Date.now() / 1000),

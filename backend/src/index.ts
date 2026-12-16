@@ -2,11 +2,19 @@ import 'dotenv/config';
 import { createApp } from './app';
 import { pool } from './db/pool';
 import { runMigrations } from './db/migrate';
+import { parseCampusWifiBaseline } from './services/attendance/models/campus-baseline';
+import { validateCampusWifiBaseline } from './services/attendance/models/campus-network.model';
 
 const port = Number(process.env.PORT ?? 4000);
-const app = createApp();
 
 async function start(): Promise<void> {
+  const app = createApp();
+  const campusBaseline = parseCampusWifiBaseline();
+  if (!campusBaseline && process.env.NODE_ENV === 'production') {
+    throw new Error('CAMPUS_WIFI_BASELINE_JSON must be configured in production.');
+  }
+
+  if (campusBaseline) await validateCampusWifiBaseline(campusBaseline);
   await runMigrations();
   const server = app.listen(port, '0.0.0.0', () => {
     console.log(`PowerCode Attendance API listening on port ${port}`);

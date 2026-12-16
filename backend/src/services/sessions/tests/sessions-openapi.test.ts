@@ -40,10 +40,12 @@ describe('session OpenAPI contract', () => {
     ).toBe('LECTURER_OWNER_OR_ADMIN');
   });
 
-  it('marks session operations as planned', async () => {
+  it('documents the implementation status of session operations', async () => {
     const response = await request(app).get('/api/openapi.json');
 
-    expect(response.body.paths['/sessions'].post['x-implementation-status']).toBe('planned');
+    expect(response.body.paths['/sessions'].post['x-implementation-status']).toBe(
+      'implemented',
+    );
     expect(
       response.body.paths['/sessions/{id}/qr-token'].post['x-implementation-status'],
     ).toBe('planned');

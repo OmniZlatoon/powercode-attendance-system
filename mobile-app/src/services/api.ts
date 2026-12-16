@@ -1,29 +1,321 @@
-import { Platform } from 'react-native';
+import { MOBILE_API_ORIGIN } from '@env';
 
-const developmentHost = Platform.OS === 'android' ? '10.0.2.2' : 'localhost';
-
-export const API_BASE_URL = `http://${developmentHost}:4000/api`;
+export const API_BASE_URL = MOBILE_API_ORIGIN?.trim()
+  ? `${MOBILE_API_ORIGIN.trim().replace(/\/+$/, '')}/api`
+  : '';
+const API_TIMEOUT_MS = 15_000;
 
 export type ApiHealth = {
   status: 'ok';
   service: string;
 };
 
-export async function getApiHealth(): Promise<ApiHealth> {
-  const response = await fetch(`${API_BASE_URL}/health`);
-  if (!response.ok) {
-    throw new Error(`API health check failed with HTTP ${response.status}`);
+export type Department = {
+  dept_id: string;
+  dept_name: string;
+};
+
+export type StudentLevel = 200 | 300 | 400 | 600;
+
+export type StudentProfile = {
+  matricule_number: string;
+  fullname: string;
+  email: string;
+  department_id: string;
+  department_name: string;
+  level: StudentLevel;
+};
+
+export type StudentRegistrationInput = {
+  fullname: string;
+  email: string;
+  password: string;
+  department_id: string;
+  level: StudentLevel;
+};
+
+export type StudentSession = {
+  access_token: string;
+  token_type: 'Bearer';
+  expires_in: number;
+  student: StudentProfile;
+};
+
+export class ApiClientError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = 'ApiClientError';
+    this.status = status;
+    this.code = code;
   }
-  const body: unknown = await response.json();
+}
+
+export function resolveApiBaseUrl(origin: string | undefined): string {
+  const invalidConfiguration = () =>
+    new ApiClientError(
+      0,
+      'API_CONFIGURATION_ERROR',
+      'Set MOBILE_API_ORIGIN in mobile-app/.env to the HTTPS ngrok origin. Do not include /api.',
+    );
+  const value = origin?.trim();
+  if (!value) {
+    throw invalidConfiguration();
+  }
+
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw invalidConfiguration();
+  }
+
+  const isLoopback = ['localhost', '127.0.0.1', '[::1]', '10.0.2.2'].includes(
+    url.hostname,
+  );
   if (
-    typeof body !== 'object' ||
-    body === null ||
-    !('status' in body) ||
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.pathname !== '/' ||
+    url.search ||
+    url.hash ||
+    (url.protocol !== 'https:' && !isLoopback)
+  ) {
+    throw invalidConfiguration();
+  }
+
+  return `${url.origin}/api`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isStudentLevel(value: unknown): value is StudentLevel {
+  return value === 200 || value === 300 || value === 400 || value === 600;
+}
+
+function parseDepartment(value: unknown): Department | null {
+  if (
+    !isRecord(value) ||
+    typeof value.dept_id !== 'string' ||
+    !/^[1-9]\d*$/.test(value.dept_id) ||
+    typeof value.dept_name !== 'string' ||
+    !value.dept_name.trim()
+  ) {
+    return null;
+  }
+  return { dept_id: value.dept_id, dept_name: value.dept_name };
+}
+
+function parseStudentProfile(value: unknown): StudentProfile | null {
+  if (
+    !isRecord(value) ||
+    'password' in value ||
+    typeof value.matricule_number !== 'string' ||
+    !/^LMUI-\d{2}-\d{4}$/.test(value.matricule_number) ||
+    typeof value.fullname !== 'string' ||
+    typeof value.email !== 'string' ||
+    typeof value.department_id !== 'string' ||
+    !/^[1-9]\d*$/.test(value.department_id) ||
+    typeof value.department_name !== 'string' ||
+    !isStudentLevel(value.level)
+  ) {
+    return null;
+  }
+  return {
+    matricule_number: value.matricule_number,
+    fullname: value.fullname,
+    email: value.email,
+    department_id: value.department_id,
+    department_name: value.department_name,
+    level: value.level,
+  };
+}
+
+async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
+  const baseUrl = resolveApiBaseUrl(MOBILE_API_ORIGIN);
+  let response: Response;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+  try {
+    response = await fetch(`${baseUrl}${path}`, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+        ...init?.headers,
+      },
+    });
+  } catch {
+    clearTimeout(timeout);
+    if (controller.signal.aborted) {
+      throw new ApiClientError(
+        0,
+        'REQUEST_TIMEOUT',
+        'The server took too long to respond. Check your connection and try again.',
+      );
+    }
+    throw new ApiClientError(
+      0,
+      'NETWORK_ERROR',
+      'Could not reach the server. Check your connection and try again.',
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    clearTimeout(timeout);
+    if (controller.signal.aborted) {
+      throw new ApiClientError(
+        0,
+        'REQUEST_TIMEOUT',
+        'The server took too long to respond. Check your connection and try again.',
+      );
+    }
+    throw new ApiClientError(
+      response.status,
+      'INVALID_RESPONSE',
+      'The server returned an unreadable response. Try again later.',
+    );
+  }
+  clearTimeout(timeout);
+
+  if (!response.ok) {
+    const error = isRecord(body) && isRecord(body.error) ? body.error : null;
+    throw new ApiClientError(
+      response.status,
+      error && typeof error.code === 'string' ? error.code : 'REQUEST_FAILED',
+      error && typeof error.message === 'string'
+        ? error.message
+        : 'The request could not be completed. Try again.',
+    );
+  }
+
+  return body;
+}
+
+export async function getApiHealth(): Promise<ApiHealth> {
+  const body = await requestJson('/health');
+  if (
+    !isRecord(body) ||
     body.status !== 'ok' ||
-    !('service' in body) ||
     typeof body.service !== 'string'
   ) {
-    throw new Error('API health endpoint returned an unexpected response');
+    throw new ApiClientError(
+      200,
+      'INVALID_RESPONSE',
+      'The API health endpoint returned an unexpected response.',
+    );
   }
   return { status: 'ok', service: body.service };
+}
+
+export async function getDepartments(): Promise<Department[]> {
+  const body = await requestJson('/departments');
+  if (!isRecord(body) || !Array.isArray(body.data)) {
+    throw new ApiClientError(
+      200,
+      'INVALID_RESPONSE',
+      'The department list returned an unexpected response.',
+    );
+  }
+  const parsedDepartments = body.data.map(parseDepartment);
+  if (parsedDepartments.some((department) => department === null)) {
+    throw new ApiClientError(
+      200,
+      'INVALID_RESPONSE',
+      'The department list contains invalid data.',
+    );
+  }
+  return parsedDepartments.filter(
+    (department): department is Department => department !== null,
+  );
+}
+
+export async function registerStudent(
+  input: StudentRegistrationInput,
+): Promise<StudentProfile> {
+  const body = await requestJson('/auth/student/register', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  if (isRecord(body) && 'access_token' in body) {
+    throw new ApiClientError(
+      200,
+      'INVALID_RESPONSE',
+      'Registration must complete before a sign-in session is issued.',
+    );
+  }
+  const student = isRecord(body) ? parseStudentProfile(body.student) : null;
+  if (!student) {
+    throw new ApiClientError(
+      200,
+      'INVALID_RESPONSE',
+      'The registration response did not contain a valid student account.',
+    );
+  }
+  return student;
+}
+
+export async function loginStudent(
+  identifier: string,
+  password: string,
+): Promise<StudentSession> {
+  const body = await requestJson('/auth/student/login', {
+    method: 'POST',
+    body: JSON.stringify({ identifier, password }),
+  });
+  if (
+    !isRecord(body) ||
+    typeof body.access_token !== 'string' ||
+    !body.access_token ||
+    body.token_type !== 'Bearer' ||
+    typeof body.expires_in !== 'number' ||
+    !Number.isFinite(body.expires_in) ||
+    body.expires_in <= 0
+  ) {
+    throw new ApiClientError(
+      200,
+      'INVALID_RESPONSE',
+      'The sign-in response was incomplete. Try again later.',
+    );
+  }
+  const student = parseStudentProfile(body.student);
+  if (!student) {
+    throw new ApiClientError(
+      200,
+      'INVALID_RESPONSE',
+      'The sign-in response did not contain a valid student profile.',
+    );
+  }
+  return {
+    access_token: body.access_token,
+    token_type: 'Bearer',
+    expires_in: body.expires_in,
+    student,
+  };
+}
+
+export async function getStudentProfile(
+  accessToken: string,
+): Promise<StudentProfile> {
+  const body = await requestJson('/auth/student/me', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const student = isRecord(body) ? parseStudentProfile(body.student) : null;
+  if (!student) {
+    throw new ApiClientError(
+      200,
+      'INVALID_RESPONSE',
+      'The profile response did not contain a valid student account.',
+    );
+  }
+  return student;
 }
