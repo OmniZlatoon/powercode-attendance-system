@@ -21,25 +21,28 @@ afterEach(() => {
 
 describe('session API routes', () => {
   it.each([
-    ['post', '/api/sessions'],
-    ['post', '/api/sessions/12/qr-token'],
-    ['patch', '/api/sessions/12/close'],
-    ['get', '/api/sessions/12/attendance'],
-  ] as const)('%s %s returns an explicit 501 response', async (method, path) => {
-    let response;
-    if (method === 'post') {
-      response = await request(app).post(path).send({});
-    } else if (method === 'patch') {
-      response = await request(app).patch(path).send({});
-    } else {
-      response = await request(app).get(path);
-    }
+    ['post', '/api/sessions', 401, 'AUTHENTICATION_REQUIRED'],
+    ['post', '/api/sessions/12/qr-token', 501, 'NOT_IMPLEMENTED'],
+    ['patch', '/api/sessions/12/close', 501, 'NOT_IMPLEMENTED'],
+    ['get', '/api/sessions/12/attendance', 501, 'NOT_IMPLEMENTED'],
+  ] as const)(
+    '%s %s returns its expected status and error code',
+    async (method, path, expectedStatus, expectedError) => {
+      let response;
+      if (method === 'post') {
+        response = await request(app).post(path).send({});
+      } else if (method === 'patch') {
+        response = await request(app).patch(path).send({});
+      } else {
+        response = await request(app).get(path);
+      }
 
-    expect(response.status).toBe(501);
-    expect(response.body.error.code).toBe('NOT_IMPLEMENTED');
-  });
+      expect(response.status).toBe(expectedStatus);
+      expect(response.body.error.code).toBe(expectedError);
+    },
+  );
 
-  it('does not query PostgreSQL for planned session routes', async () => {
+  it('does not query PostgreSQL for unauthenticated or unimplemented routes', async () => {
     await request(app).post('/api/sessions').send({});
     await request(app).post('/api/sessions/12/qr-token').send({});
     await request(app).patch('/api/sessions/12/close').send({});

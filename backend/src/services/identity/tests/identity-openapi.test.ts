@@ -31,14 +31,14 @@ describe('identity OpenAPI contract', () => {
     });
   });
 
-  it('documents planned student registration and login routes', async () => {
+  it('documents student registration and login as implemented', async () => {
     const response = await request(app).get('/api/openapi.json');
 
     expect(response.body.paths['/auth/student/register'].post['x-implementation-status']).toBe(
-      'planned',
+      'implemented',
     );
     expect(response.body.paths['/auth/student/login'].post['x-implementation-status']).toBe(
-      'planned',
+      'implemented',
     );
   });
 

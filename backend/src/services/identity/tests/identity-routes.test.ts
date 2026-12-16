@@ -19,27 +19,27 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('identity route implementation status', () => {
+describe('identity routes', () => {
   it.each([
     ['post', '/api/auth/student/register'],
     ['post', '/api/auth/student/login'],
-  ] as const)('%s %s is planned and returns 501', async (method, path) => {
+  ] as const)('%s %s rejects an empty request', async (method, path) => {
     const response =
       method === 'post'
         ? await request(app).post(path).send({})
         : await request(app).get(path);
 
-    expect(response.status).toBe(501);
-    expect(response.body.error.code).toBe('NOT_IMPLEMENTED');
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('INVALID_REQUEST');
   });
 
-  it('treats staff listing as planned', async () => {
+  it('requires authentication before listing staff', async () => {
     const response = await request(app).get('/api/staff');
 
     expect(response.status).toBe(401);
   });
 
-  it('treats staff-role updates as planned', async () => {
+  it('requires authentication before updating staff roles', async () => {
     const response = await request(app)
       .patch('/api/staff/42/role')
       .send({ role: 'ADMIN' });
@@ -47,7 +47,7 @@ describe('identity route implementation status', () => {
     expect(response.status).toBe(401);
   });
 
-  it('does not query PostgreSQL for planned student routes', async () => {
+  it('does not query PostgreSQL for invalid student requests', async () => {
     await request(app).post('/api/auth/student/register').send({});
     await request(app).post('/api/auth/student/login').send({});
 

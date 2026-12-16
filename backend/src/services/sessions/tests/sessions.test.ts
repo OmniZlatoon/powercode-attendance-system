@@ -76,11 +76,16 @@ describe('POST /api/sessions', () => {
     expect(connectMock).not.toHaveBeenCalled();
   });
 
-  it('validates the geofence radius before opening a database transaction', async () => {
+  it.each([
+    ['latitude', { room_lat: 91 }],
+    ['longitude', { room_lng: 181 }],
+    ['lower geofence radius', { geofence_radius_m: 29 }],
+    ['upper geofence radius', { geofence_radius_m: 51 }],
+  ])('rejects an invalid %s before opening a transaction', async (_field, change) => {
     const response = await request(app)
       .post('/api/sessions')
       .set('authorization', `Bearer ${token('LECTURER')}`)
-      .send({ ...sessionInput, geofence_radius_m: 29 });
+      .send({ ...sessionInput, ...change });
 
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('INVALID_SESSION_INPUT');
