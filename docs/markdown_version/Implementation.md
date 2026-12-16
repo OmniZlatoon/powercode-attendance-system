@@ -9,13 +9,19 @@ This plan turns the project SRS and deployment architecture into an ordered, tes
 The project is a privacy-aware attendance system for a selected university in Buea. It has four cooperating parts:
 
 1. **Student mobile app:** React Native and TypeScript app for student registration and login, binding one phone to a student's hardware-backed key, scanning rotating classroom QR codes, capturing presence signals, signing attendance, and holding encrypted offline submissions.
-2. **Lecturer and administrator dashboard:** React web app for staff login, lecturer class-session and review workflows, administrator device and exception workflows, and Super Administrator management of staff, departments, and courses.
+2. **Lecturer and administrator dashboard:** React web app for staff login, lecturer class-session and review workflows, administrator device and exception workflows, ADMIN/SUPER_ADMIN department creation, and Super Administrator management of staff and courses.
 3. **Authoritative backend:** Node.js and Express API for authentication, device registration, QR/challenge issuance, signature and presence verification, campus-gated synchronization, review decisions, and audit events.
 4. **Database and deployment:** PostgreSQL 16 with separate `students`, `staff`, `departments`, and `courses` tables plus attendance, device, challenge, and audit tables; Docker Compose and Caddy on a Hetzner Cloud VPS. Caddy is the public HTTPS entry point; the database is private to the Docker network.
 
 The primary check-in flow is online-first. The app attempts a challenge request for up to three seconds, obtains a single-use server nonce when online, and requires fresh native biometric authentication to sign. If the request is unavailable or exceeds the cutoff, the app signs the server-issued QR payload locally and stores it in an encrypted queue. Queued records may upload only when both the client is on the designated campus Wi-Fi and the server sees an authorized campus source IP.
 
 The server validates student/staff channel separation, staff roles and session ownership, device state, signature, QR/nonce freshness and reuse, GPS geofence, Wi-Fi evidence, and the session sync window. It records `PRESENT`, `REVIEW_REQUIRED`, or `REJECTED`, while lecturers adjudicate review cases, administrators manage devices and audited exceptions, and Super Administrators govern staff and the academic catalog. The system must never collect or store biometric templates or private signing keys.
+
+### Current P2-03 implementation boundary
+
+The mobile onboarding slice is integrated with the student backend API. Registration accepts the student's name, email, password, department, and level; the backend generates a unique `LMUI-YY-NNNN` matricule using a transaction-safe annual counter. Student sign-in accepts either the matricule or email, issues a student-scoped JWT, and exposes the protected `GET /api/auth/student/me` profile route. The mobile app stores the token in device-only Keychain storage and uses Zustand for session state.
+
+The onboarding device-binding step is intentionally a **simulation**, not device enrollment. It does not call the native biometric module, create or transmit a device key, or claim a device is bound. The first dashboard's Scan QR, Sync Queue, and History content is clearly labeled sample data; attendance scanning, presence verification, and campus sync remain future integrations. The real hardware-backed binding and attendance requirements in the SRS remain in force for production.
 
 ## 2. Scope, baseline, and project decisions
 
@@ -105,7 +111,7 @@ Each technical work package ends with a reviewable increment, passing automated 
 - Scaffold `mobile-app/`, `lecturer-web/`, and `backend/`; add lint, type-check, test, build, and CI workflows.
 - Set up Docker Compose for local PostgreSQL and backend health checks, keeping development configuration separate from production.
 - Create migrations for the nine SRS tables: `departments`, `students`, `staff`, `courses`, `biometric_devices`, `attendance_sessions`, `authentication_challenges`, `attendance_records`, and `security_audit_logs`.
-- Define separate student registration/login and staff login contracts, password hashing, JWT validation, role/ownership middleware, and lecturer-course assignment representation.
+- Define separate student registration/login and staff login contracts, password hashing, JWT validation, role/ownership middleware, and lecturer-course assignment representation. Student registration must use a server-generated `LMUI-YY-NNNN` matricule; the client must not choose the identity key.
 - Build mobile/web authentication shells and the initial OpenAPI contract; keep schema and API types aligned with the SRS.
 
 **Deliverables:** Running local stack, normalized migration baseline, separate student/staff auth contracts, RBAC/ownership middleware, login shells, CI pipeline, API contract v1.
@@ -221,21 +227,21 @@ Use migrations and database constraints as the source of truth; do not rely sole
 
 Recommended API implementation sequence:
 
-1. Student identity: `POST /api/auth/student/register`, `POST /api/auth/student/login`; staff identity: `POST /api/auth/login`.
+1. Student identity: `POST /api/auth/student/register` (server-generated matricule), `POST /api/auth/student/login`, and protected `GET /api/auth/student/me`; staff identity: `POST /api/auth/login`.
 2. Academic catalog and staff governance: `GET`/`POST /api/departments`, `GET`/`POST /api/courses`, `POST /api/staff`, `GET /api/staff`, and `PATCH /api/staff/:staff_id/role`.
 3. Device binding: `POST /api/biometric/devices/challenge`, `POST /api/biometric/devices`, and `DELETE /api/biometric/devices/:id`.
 4. Lecturer sessions and QR: `POST /api/sessions`, `PATCH /api/sessions/:id/close`, and `POST /api/sessions/:id/qr-token`.
 5. Attendance: `POST /api/attendance/challenges`, `POST /api/attendance/verify`, and `GET /api/sessions/:id/attendance`.
 6. Review and exceptions: `PATCH /api/attendance/:id/review` and `POST /api/attendance/manual-exception`.
 
-Enforce the SRS staff-creation matrix: ADMIN may create LECTURER accounts only; SUPER_ADMIN may create LECTURER, ADMIN, or SUPER_ADMIN accounts; lecturers cannot create staff accounts. Only SUPER_ADMIN may list/manage staff roles or create departments and courses. For every endpoint, define authentication, role, ownership, schema validation, rate limits, idempotency/replay behavior, expected status codes, and audit effects in OpenAPI before client implementation.
+Enforce the SRS staff-creation matrix: ADMIN may create LECTURER accounts only; SUPER_ADMIN may create LECTURER, ADMIN, or SUPER_ADMIN accounts; lecturers cannot create staff accounts. ADMIN and SUPER_ADMIN may create departments; only SUPER_ADMIN may list/manage staff roles or create courses. Department names are unique case-insensitively, creation is audited, and the initial `SOFTWARE ENGINEERING` department is seeded by migration for mobile onboarding. For every endpoint, define authentication, role, ownership, schema validation, rate limits, idempotency/replay behavior, expected status codes, and audit effects in OpenAPI before client implementation.
 
 ## 7. Security, privacy, and reliability controls
 
 - **Biometrics:** Use local OS biometric prompts only. Do not capture, upload, log, or persist fingerprint templates, face images, or embeddings.
 - **Keys:** Generate non-exportable P-256 keys in Android Keystore/TEE/StrongBox or Apple Secure Enclave. Keep private keys on-device; the server stores public keys and approved attestation evidence only.
 - **Biometric policy:** Require fresh strong biometric confirmation for every attendance signature. Test no device PIN, pattern, or passcode fallback.
-- **Identity and RBAC:** Keep student and staff authentication/table boundaries separate. Enforce role and resource ownership on the backend: lecturers manage only their own sessions and cannot create staff accounts; ADMIN may create LECTURER accounts only; only SUPER_ADMIN may create ADMIN/SUPER_ADMIN accounts or govern staff, departments, and courses.
+- **Identity and RBAC:** Keep student and staff authentication/table boundaries separate. Enforce role and resource ownership on the backend: lecturers manage only their own sessions and cannot create staff accounts; ADMIN may create LECTURER accounts and departments; SUPER_ADMIN may create any staff role, departments, and courses.
 - **Initial staff provisioning:** Create the first SUPER_ADMIN through an explicit, one-time bootstrap that refuses to run when staff already exist; hash the password, audit the action, and source credentials from ignored local configuration or a secret manager. Never bootstrap automatically at server startup or commit credentials.
 - **QR/nonces:** Define server time as authoritative; bind tokens to session and expiry; atomically consume single-use identifiers; rotate signing keys safely; test expired, altered, duplicate, and clock-rollback cases.
 - **Offline data:** Encrypt the queue at rest, minimize stored location/network evidence, define retention and deletion behavior, and ensure retries do not create duplicate attendance.

@@ -5,6 +5,48 @@ that affect development, builds, or app behavior.
 
 ## Unreleased
 
+### Student dashboard navigation
+
+- Replace character-based dashboard and scanner symbols with Material Icons.
+- Add horizontal swipe paging between Scan QR, Sync Queue, and History, while
+  keeping each page's vertical scrolling and synchronizing the selected tab.
+- Register the Material Icons font for iOS; native rebuilds are required to
+  bundle the font.
+
+### Temporary ngrok API testing
+
+- Replace the platform-specific hardcoded development API host with the
+  allowlisted `MOBILE_API_ORIGIN` build-time setting from an ignored local
+  `.env` file.
+- Validate the API origin, require HTTPS for non-loopback hosts, and surface
+  missing or malformed configuration as an explicit API client error.
+- Support an exact, comma-separated backend `ALLOWED_ORIGINS` list while
+  retaining the legacy `ALLOWED_ORIGIN` setting; reject wildcard and
+  path-bearing entries.
+- Document temporary tunnel setup and its public-exposure precautions.
+
+### Student onboarding and API integration (P2-03)
+
+- Implement student registration, sign-in, session restoration, and profile
+  loading against the backend's student auth and department endpoints.
+- Load the public department catalog from the backend, including the
+  `SOFTWARE ENGINEERING` initial seed; department creation is restricted to
+  staff administrators.
+- Add strict API response validation, bounded request timeouts, Zustand session
+  state, device-only Keychain token persistence, and focused API/store tests.
+- Add the reference-inspired sign-up and sign-in forms, server-generated
+  matricule prefill after the explicitly simulated device-binding step, and
+  input/loading/error states.
+- Add the mock-data Scan QR, Sync Queue, and History dashboard tabs. Clearly
+  identify sample data; do not imply that scanning, attendance, GPS, Wi-Fi,
+  device binding, or synchronization is active.
+- Refine sign-in and account-creation layout with aligned content, compact
+  controls, square grey input borders, and Firebase-inspired colors shared
+  across onboarding, dashboard, and startup states. Use Android's native
+  sans-serif and iOS's system font; Google Sans font files are not bundled.
+- Add a direction-aware native slide-in transition when switching between
+  Sign In and Create Account; add no animation dependency.
+
 ### Hardware device-key registration (P3-01)
 
 - Added native `registerDevice()` for non-exportable ECDSA P-256 keys in

@@ -1,0 +1,158 @@
+import type { CampusWifiBaseline } from './campus-baseline';
+import { HttpError } from '../../../middleware/http-error';
+
+export type PresenceSignal = 'VERIFIED' | 'REVIEW_REQUIRED' | 'REJECTED';
+
+export interface GpsFix {
+  latitude: number;
+  longitude: number;
+  accuracyM: number | null;
+}
+
+export interface LectureHallGeofence {
+  latitude: number;
+  longitude: number;
+  radiusM: number;
+}
+
+export interface PresenceDecision {
+  status: 'PRESENT' | 'REVIEW_REQUIRED' | 'REJECTED';
+  gps_verified: boolean | null;
+  wifi_verified: boolean | null;
+}
+
+const EARTH_RADIUS_METERS = 6_371_000;
+
+function validCoordinate(latitude: number, longitude: number): boolean {
+  return (
+    Number.isFinite(latitude) &&
+    Number.isFinite(longitude) &&
+    latitude >= -90 &&
+    latitude <= 90 &&
+    longitude >= -180 &&
+    longitude <= 180
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function parseGpsFix(value: unknown): GpsFix | null {
+  if (value === undefined || value === null) return null;
+  if (!isRecord(value)) {
+    throw new HttpError(400, 'INVALID_GPS_FIX', 'The GPS fix is invalid.');
+  }
+
+  const { latitude, longitude } = value;
+  const accuracy = value.accuracyM;
+  if (
+    typeof latitude !== 'number' ||
+    typeof longitude !== 'number' ||
+    !validCoordinate(latitude, longitude) ||
+    (accuracy !== undefined &&
+      accuracy !== null &&
+      (typeof accuracy !== 'number' ||
+        !Number.isFinite(accuracy) ||
+        accuracy < 0))
+  ) {
+    throw new HttpError(400, 'INVALID_GPS_FIX', 'The GPS fix is invalid.');
+  }
+
+  return {
+    latitude,
+    longitude,
+    accuracyM: typeof accuracy === 'number' ? accuracy : null,
+  };
+}
+
+function haversineDistanceMeters(
+  latitudeA: number,
+  longitudeA: number,
+  latitudeB: number,
+  longitudeB: number,
+): number {
+  const toRadians = (degrees: number): number => (degrees * Math.PI) / 180;
+  const deltaLatitude = toRadians(latitudeB - latitudeA);
+  const deltaLongitude = toRadians(longitudeB - longitudeA);
+  const a =
+    Math.sin(deltaLatitude / 2) ** 2 +
+    Math.cos(toRadians(latitudeA)) *
+      Math.cos(toRadians(latitudeB)) *
+      Math.sin(deltaLongitude / 2) ** 2;
+  return 2 * EARTH_RADIUS_METERS * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function evaluateGpsPresence(
+  fix: GpsFix | null,
+  geofence: LectureHallGeofence,
+): PresenceSignal {
+  if (
+    !fix ||
+    !validCoordinate(fix.latitude, fix.longitude) ||
+    !validCoordinate(geofence.latitude, geofence.longitude) ||
+    !Number.isInteger(geofence.radiusM) ||
+    geofence.radiusM < 30 ||
+    geofence.radiusM > 50 ||
+    fix.accuracyM === null ||
+    !Number.isFinite(fix.accuracyM) ||
+    fix.accuracyM < 0
+  ) {
+    return 'REVIEW_REQUIRED';
+  }
+
+  const distance = haversineDistanceMeters(
+    fix.latitude,
+    fix.longitude,
+    geofence.latitude,
+    geofence.longitude,
+  );
+
+  if (distance + fix.accuracyM < geofence.radiusM) return 'VERIFIED';
+  if (distance - fix.accuracyM > geofence.radiusM) return 'REJECTED';
+  return 'REVIEW_REQUIRED';
+}
+
+function normalizeBssid(value: string | undefined): string | null {
+  if (!value || !/^(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/.test(value)) {
+    return null;
+  }
+  return value.toLowerCase();
+}
+
+export function evaluateWifiPresence(input: {
+  serverIpInCampus: boolean;
+  observedSsid?: string;
+  observedBssid?: string;
+  baseline: CampusWifiBaseline;
+}): PresenceSignal {
+  if (!input.serverIpInCampus) return 'REVIEW_REQUIRED';
+
+  const bssid = normalizeBssid(input.observedBssid);
+  if (!input.observedSsid || !bssid) return 'REVIEW_REQUIRED';
+
+  const matchingNetwork = input.baseline.networks.find(
+    (network) => network.ssid === input.observedSsid,
+  );
+  return matchingNetwork?.bssids.includes(bssid)
+    ? 'VERIFIED'
+    : 'REVIEW_REQUIRED';
+}
+
+export function combinePresenceSignals(
+  gps: PresenceSignal,
+  wifi: PresenceSignal,
+): PresenceDecision {
+  const status =
+    gps === 'REJECTED' || wifi === 'REJECTED'
+      ? 'REJECTED'
+      : gps === 'VERIFIED' && wifi === 'VERIFIED'
+        ? 'PRESENT'
+        : 'REVIEW_REQUIRED';
+
+  return {
+    status,
+    gps_verified: gps === 'VERIFIED' ? true : gps === 'REJECTED' ? false : null,
+    wifi_verified: wifi === 'VERIFIED' ? true : wifi === 'REJECTED' ? false : null,
+  };
+}

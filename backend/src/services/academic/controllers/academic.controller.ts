@@ -57,8 +57,8 @@ export async function createDepartmentController(
     respondError(response, 401, 'AUTHENTICATION_REQUIRED', 'A valid staff token is required.');
     return;
   }
-  if (principal.role !== 'SUPER_ADMIN') {
-    respondError(response, 403, 'INSUFFICIENT_ROLE', 'Only SUPER_ADMIN may create departments.');
+  if (principal.role !== 'ADMIN' && principal.role !== 'SUPER_ADMIN') {
+    respondError(response, 403, 'INSUFFICIENT_ROLE', 'Only ADMIN or SUPER_ADMIN may create departments.');
     return;
   }
 
@@ -68,7 +68,8 @@ export async function createDepartmentController(
     Object.keys(body).some((field) => field !== 'dept_name') ||
     typeof body.dept_name !== 'string' ||
     !body.dept_name.trim() ||
-    body.dept_name.trim().length > 150
+    body.dept_name.trim().length > 150 ||
+    /[\u0000-\u001f\u007f]/.test(body.dept_name.trim())
   ) {
     respondError(response, 400, 'INVALID_REQUEST', 'A valid department name is required.');
     return;
@@ -83,7 +84,7 @@ export async function createDepartmentController(
       respondError(response, 409, 'DEPARTMENT_ALREADY_EXISTS', 'A department with this name already exists.');
       return;
     }
-    response.status(201).json({ department });
+    response.status(201).json({ data: department });
   } catch (error) {
     if (isUniqueViolation(error)) {
       respondError(response, 409, 'DEPARTMENT_ALREADY_EXISTS', 'A department with this name already exists.');

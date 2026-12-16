@@ -10,12 +10,22 @@ export const attendanceOpenApiPaths = {
     ),
   },
   '/attendance/verify': {
-    post: plannedOperation(
-      'Attendance',
-      'verifyAttendance',
-      'Verify an attendance submission',
-      'STUDENT',
-    ),
+    post: {
+      ...plannedOperation(
+        'Attendance',
+        'verifyAttendance',
+        'Verify an attendance submission',
+        'STUDENT',
+      ),
+      description:
+        'The attendance verification flow is not implemented. Offline campus-sync submissions are first restricted to requests whose server-observed source IP is inside the configured campus CIDRs.',
+      responses: {
+        '401': { description: 'Authentication is required.' },
+        '403': { description: 'Offline sync requires a request from the approved campus network.' },
+        '501': { description: 'The attendance verification flow is not implemented.' },
+        '503': { description: 'The campus network baseline is not configured.' },
+      },
+    },
   },
   '/attendance/{id}/review': {
     patch: plannedOperation(

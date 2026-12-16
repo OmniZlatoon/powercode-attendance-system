@@ -8,22 +8,65 @@ export const academicOpenApiPaths = {
       'x-required-access': 'PUBLIC',
       responses: {
         '200': { description: 'Departments returned.' },
-        '503': { description: 'Database unavailable.' },
+        '500': { description: 'The department list could not be retrieved.' },
       },
     },
     post: {
       tags: ['Academic'],
       operationId: 'createDepartment',
       summary: 'Create a department',
+      description:
+        'Creates and audits a department. Names are unique without regard to letter case.',
       security: [{ bearerAuth: [] }],
-      'x-required-access': 'SUPER_ADMIN',
+      'x-required-access': 'ADMIN_OR_SUPER_ADMIN',
       'x-implementation-status': 'implemented',
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['dept_name'],
+              properties: {
+                dept_name: {
+                  type: 'string',
+                  minLength: 1,
+                  maxLength: 150,
+                  example: 'Software Engineering',
+                },
+              },
+            },
+          },
+        },
+      },
       responses: {
-        '201': { description: 'Department created.' },
-        '400': { description: 'Invalid department request.' },
-        '401': { description: 'Authentication is required.' },
-        '403': { description: 'SUPER_ADMIN access is required.' },
-        '409': { description: 'Department already exists.' },
+        '201': {
+          description: 'Department created.',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['data'],
+                properties: {
+                  data: {
+                    type: 'object',
+                    required: ['dept_id', 'dept_name'],
+                    properties: {
+                      dept_id: { type: 'string' },
+                      dept_name: { type: 'string' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        '400': { description: 'The department name is invalid.' },
+        '401': { description: 'A valid staff bearer token is required.' },
+        '403': { description: 'The staff role is not permitted.' },
+        '409': { description: 'A department with this name already exists.' },
+        '500': { description: 'The department could not be created.' },
       },
     },
   },

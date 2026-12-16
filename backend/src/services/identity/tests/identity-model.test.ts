@@ -40,11 +40,10 @@ describe('identity models', () => {
 
   it('allows only documented student levels', () => {
     const registration: StudentRegistrationInput = {
-      matricule_number: 'STU-001',
       fullname: 'Student One',
       email: 'student@example.edu',
-      password: 'student password',
-      department_id: 1,
+      passwordHash: 'scrypt$hash',
+      department_id: '1',
       level: 400,
     };
 

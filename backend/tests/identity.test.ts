@@ -3,18 +3,26 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/db/pool', () => ({
-  pool: { query: vi.fn() },
+  pool: { connect: vi.fn(), query: vi.fn() },
 }));
 
 import { createApp } from '../src/app';
 import { pool } from '../src/db/pool';
-import { createStaffAccessToken, verifyAccessToken } from '../src/services/identity/models/access-token';
+import {
+  createStaffAccessToken,
+  createStudentAccessToken,
+  verifyAccessToken,
+} from '../src/services/identity/models/access-token';
 import { hashPassword, verifyPassword } from '../src/services/identity/models/password';
 import type { StaffRole } from '../src/services/identity/models/identity.model';
 
 const app = createApp();
 const queryMock = vi.mocked(pool.query);
+const connectMock = vi.mocked(pool.connect);
 const jwtSecret = 'test-secret-with-more-than-thirty-two-bytes';
+const currentYearMatricule = `LMUI-${String(
+  new Date().getUTCFullYear() % 100,
+).padStart(2, '0')}-0001`;
 
 function queueRows(rows: unknown[]): void {
   queryMock.mockResolvedValueOnce({ rows } as never);
@@ -47,6 +55,7 @@ function signStudentToken(matriculeNumber: string): string {
 beforeEach(() => {
   vi.stubEnv('JWT_SECRET', jwtSecret);
   queryMock.mockReset();
+  connectMock.mockReset();
 });
 
 afterEach(() => {
@@ -243,6 +252,241 @@ describe('staff account creation RBAC', () => {
     expect(queryValues[3]).toBe('LECTURER');
     expect(queryValues[4]).toBe('10');
     expect(await verifyPassword(staffDetails.password, String(queryValues[2]))).toBe(true);
+  });
+
+  describe('student registration and authentication', () => {
+      const registration = {
+        fullname: 'Student Example',
+        email: 'STUDENT@example.edu',
+        password: 'a long test-only password',
+        department_id: '4',
+        level: 300,
+      };
+
+      function createClient(query: ReturnType<typeof vi.fn>) {
+        const release = vi.fn();
+        connectMock.mockResolvedValue({ query, release } as never);
+        return release;
+      }
+
+      it('creates a student with a generated matricule and never returns a token or password', async () => {
+        const clientQuery = vi.fn();
+        clientQuery
+          .mockResolvedValueOnce({ rows: [] })
+          .mockResolvedValueOnce({ rows: [] })
+          .mockResolvedValueOnce({ rows: [] })
+          .mockResolvedValueOnce({ rows: [{ last_number: 1 }] })
+          .mockResolvedValueOnce({
+            rows: [
+              {
+                matricule_number: currentYearMatricule,
+                fullname: 'Student Example',
+                email: 'student@example.edu',
+                department_id: '4',
+                level: 300,
+              },
+            ],
+          })
+          .mockResolvedValueOnce({ rows: [{ department_name: 'Computer Science' }] })
+          .mockResolvedValueOnce({ rows: [] })
+          .mockResolvedValueOnce({ rows: [] });
+        const release = createClient(clientQuery);
+
+        const response = await request(app)
+          .post('/api/auth/student/register')
+          .send(registration);
+
+        expect(response.status).toBe(201);
+        expect(response.body.student).toEqual({
+          matricule_number: currentYearMatricule,
+          fullname: 'Student Example',
+          email: 'student@example.edu',
+          department_id: '4',
+          department_name: 'Computer Science',
+          level: 300,
+        });
+        expect(response.body).not.toHaveProperty('access_token');
+        expect(JSON.stringify(response.body)).not.toContain(registration.password);
+        expect(clientQuery.mock.calls[0][0]).toBe('BEGIN');
+        expect(clientQuery.mock.calls.at(-1)?.[0]).toBe('COMMIT');
+        expect(clientQuery.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO identity.students'))?.[1]).toEqual([
+          currentYearMatricule,
+          'Student Example',
+          'student@example.edu',
+          expect.stringMatching(/^scrypt\$16384\$8\$1\$/),
+          '4',
+          300,
+        ]);
+        expect(release).toHaveBeenCalledOnce();
+      });
+
+      it('rejects unsupported levels and client-selected matricules before database access', async () => {
+        const response = await request(app)
+          .post('/api/auth/student/register')
+          .send({ ...registration, level: 500, matricule_number: 'CLIENT-CHOSEN' });
+
+        expect(response.status).toBe(400);
+        expect(response.body.error.code).toBe('INVALID_REQUEST');
+        expect(connectMock).not.toHaveBeenCalled();
+      });
+
+      it('returns a conflict for a duplicate email without allocating a matricule', async () => {
+        const clientQuery = vi
+          .fn()
+          .mockResolvedValueOnce({ rows: [] })
+          .mockResolvedValueOnce({ rows: [] })
+          .mockResolvedValueOnce({ rows: [{ matricule_number: currentYearMatricule }] })
+          .mockResolvedValueOnce({ rows: [] });
+        createClient(clientQuery);
+
+        const response = await request(app)
+          .post('/api/auth/student/register')
+          .send(registration);
+
+        expect(response.status).toBe(409);
+        expect(response.body.error.code).toBe('STUDENT_ALREADY_EXISTS');
+        expect(clientQuery.mock.calls.at(-1)?.[0]).toBe('ROLLBACK');
+        expect(clientQuery.mock.calls.some(([sql]) => String(sql).includes('student_matricule_counters'))).toBe(
+          false,
+        );
+      });
+
+      it('maps an invalid department foreign key to a safe client error and rolls back', async () => {
+        const clientQuery = vi
+          .fn()
+          .mockResolvedValueOnce({ rows: [] })
+          .mockResolvedValueOnce({ rows: [] })
+          .mockResolvedValueOnce({ rows: [] })
+          .mockResolvedValueOnce({ rows: [{ last_number: 2 }] })
+          .mockRejectedValueOnce({ code: '23503' })
+          .mockResolvedValueOnce({ rows: [] });
+        createClient(clientQuery);
+
+        const response = await request(app)
+          .post('/api/auth/student/register')
+          .send(registration);
+
+        expect(response.status).toBe(400);
+        expect(response.body.error.code).toBe('INVALID_DEPARTMENT');
+        expect(clientQuery.mock.calls.at(-1)?.[0]).toBe('ROLLBACK');
+      });
+
+      it.each(['student@example.edu', currentYearMatricule])(
+        'authenticates with a matricule or email identifier (%s)',
+        async (identifier) => {
+          const passwordHash = await hashPassword(registration.password);
+          queueRows([
+            {
+              matricule_number: currentYearMatricule,
+              fullname: 'Student Example',
+              email: 'student@example.edu',
+              password: passwordHash,
+              department_id: '4',
+              department_name: 'Computer Science',
+              level: 300,
+            },
+          ]);
+          queueRows([]);
+
+          const response = await request(app)
+            .post('/api/auth/student/login')
+            .send({ identifier, password: registration.password });
+
+          expect(response.status).toBe(200);
+          expect(response.body).toMatchObject({
+            token_type: 'Bearer',
+            expires_in: 900,
+            student: {
+              matricule_number: currentYearMatricule,
+              fullname: 'Student Example',
+              department_name: 'Computer Science',
+              level: 300,
+            },
+          });
+          expect(response.body.student).not.toHaveProperty('password');
+          expect(verifyAccessToken(response.body.access_token)).toMatchObject({
+            principalType: 'STUDENT',
+            matricule_number: currentYearMatricule,
+            role: 'STUDENT',
+          });
+          expect(queryMock.mock.calls[1][1]?.[2]).toBe('STUDENT_LOGIN');
+        },
+      );
+
+      it('returns one generic 401 for an unknown identifier and an incorrect password', async () => {
+        queueRows([]);
+        queueRows([]);
+        const unknown = await request(app)
+          .post('/api/auth/student/login')
+          .send({ identifier: 'unknown@example.edu', password: 'incorrect password' });
+
+        const passwordHash = await hashPassword(registration.password);
+        queueRows([
+          {
+            matricule_number: currentYearMatricule,
+            fullname: 'Student Example',
+            email: 'student@example.edu',
+            password: passwordHash,
+            department_id: '4',
+            department_name: 'Computer Science',
+            level: 300,
+          },
+        ]);
+        queueRows([]);
+        const incorrect = await request(app)
+          .post('/api/auth/student/login')
+          .send({ identifier: 'student@example.edu', password: 'incorrect password' });
+
+        expect(unknown.status).toBe(401);
+        expect(incorrect.status).toBe(401);
+        expect(unknown.body).toEqual(incorrect.body);
+        expect(unknown.body.error.code).toBe('INVALID_CREDENTIALS');
+      });
+
+      it('protects the profile endpoint and returns no password hash', async () => {
+        const missing = await request(app).get('/api/auth/student/me');
+        const staffToken = createStaffAccessToken({ staff_id: '42', role: 'LECTURER' }).token;
+        const staff = await request(app)
+          .get('/api/auth/student/me')
+          .set('authorization', `Bearer ${staffToken}`);
+        queueRows([
+          {
+            matricule_number: currentYearMatricule,
+            fullname: 'Student Example',
+            email: 'student@example.edu',
+            department_id: '4',
+            department_name: 'Computer Science',
+            level: 300,
+          },
+        ]);
+        const student = await request(app)
+          .get('/api/auth/student/me')
+          .set('authorization', `Bearer ${createStudentAccessToken(currentYearMatricule).token}`);
+
+        expect(missing.status).toBe(401);
+        expect(staff.status).toBe(403);
+        expect(student.status).toBe(200);
+        expect(student.body.student.matricule_number).toBe(currentYearMatricule);
+        expect(student.body.student).not.toHaveProperty('password');
+      });
+
+      it('documents all student auth operations as implemented', async () => {
+        const response = await request(app).get('/api/openapi.json');
+
+        expect(response.status).toBe(200);
+        expect(response.body.paths['/auth/student/register'].post).toMatchObject({
+          'x-implementation-status': 'implemented',
+          responses: { '201': expect.any(Object), '409': expect.any(Object) },
+        });
+        expect(response.body.paths['/auth/student/login'].post).toMatchObject({
+          'x-implementation-status': 'implemented',
+          'x-required-access': 'PUBLIC',
+        });
+        expect(response.body.paths['/auth/student/me'].get).toMatchObject({
+          'x-implementation-status': 'implemented',
+          'x-required-access': 'STUDENT',
+        });
+      });
   });
 
   it.each(['ADMIN', 'SUPER_ADMIN'])(

@@ -2,6 +2,9 @@ import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
 import swaggerUi from 'swagger-ui-express';
+import { parseAllowedOrigins } from './config/allowed-origins';
+import { parseTrustedProxyCidrs } from './config/trusted-proxies';
+import { HttpError } from './middleware/http-error';
 import { openApiDocument } from './openapi/document';
 import { academicRoutes } from './services/academic/routes/academic.routes';
 import { attendanceRoutes } from './services/attendance/routes/attendance.routes';
@@ -13,14 +16,23 @@ import { sessionsRoutes } from './services/sessions/routes/sessions.routes';
 
 export function createApp() {
   const app = express();
-  const allowedOrigin = process.env.ALLOWED_ORIGIN ?? 'http://localhost:5173';
+  const allowedOrigins = parseAllowedOrigins(
+    process.env.ALLOWED_ORIGINS ?? process.env.ALLOWED_ORIGIN,
+  );
   const swaggerEnabled =
     process.env.SWAGGER_ENABLED === 'true' ||
     (process.env.SWAGGER_ENABLED !== 'false' && process.env.NODE_ENV !== 'production');
+  const trustedProxyCidrs = parseTrustedProxyCidrs(process.env.TRUSTED_PROXY_CIDRS);
+
+  if (process.env.TRUST_PROXY === 'true' && trustedProxyCidrs.length === 0) {
+    throw new Error(
+      'TRUST_PROXY=true is not sufficient; configure explicit TRUSTED_PROXY_CIDRS.',
+    );
+  }
 
   app.disable('x-powered-by');
-  app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : false);
-  app.use(cors({ origin: allowedOrigin }));
+  app.set('trust proxy', trustedProxyCidrs.length > 0 ? trustedProxyCidrs : false);
+  app.use(cors({ origin: allowedOrigins }));
 
   if (swaggerEnabled) {
     app.use(
@@ -61,6 +73,20 @@ export function createApp() {
       response: express.Response,
       _next: express.NextFunction,
     ) => {
+      if (error instanceof HttpError) {
+        console.error('API request rejected', {
+          code: error.code,
+          status: error.status,
+        });
+        response.status(error.status).json({
+          error: {
+            code: error.code,
+            message: error.publicMessage,
+          },
+        });
+        return;
+      }
+
       const errorStatus =
         typeof error === 'object' &&
         error !== null &&
