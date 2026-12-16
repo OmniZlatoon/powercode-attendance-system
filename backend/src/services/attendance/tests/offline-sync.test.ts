@@ -1,0 +1,48 @@
+import request from 'supertest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../../db/pool', () => ({
+  pool: { query: vi.fn(), end: vi.fn() },
+}));
+
+import { createApp } from '../../../app';
+
+const app = createApp();
+
+describe('offline attendance synchronization requirements', () => {
+  it('does not accept offline campus synchronization before implementation', async () => {
+    const response = await request(app)
+      .post('/api/attendance/verify')
+      .send({
+        sync_mode: 'OFFLINE_CAMPUS_SYNC',
+        campus_wifi: true,
+        source_ip: '10.0.0.10',
+      });
+
+    expect(response.status).toBe(501);
+  });
+
+  it('does not accept manual exception as an ordinary verification', async () => {
+    const response = await request(app)
+      .post('/api/attendance/manual-exception')
+      .send({
+        matricule_number: 'STU-001',
+        session_id: '12',
+        sync_mode: 'MANUAL_EXCEPTION',
+      });
+
+    expect(response.status).toBe(501);
+  });
+
+  it('does not simulate successful mobile-data synchronization', async () => {
+    const response = await request(app)
+      .post('/api/attendance/verify')
+      .send({
+        sync_mode: 'OFFLINE_CAMPUS_SYNC',
+        campus_wifi: false,
+        source_ip: '203.0.113.10',
+      });
+
+    expect(response.body).not.toHaveProperty('status', 'PRESENT');
+  });
+});
