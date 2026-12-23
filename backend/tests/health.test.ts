@@ -56,7 +56,10 @@ describe('health endpoint', () => {
         post: { 'x-implementation-status': 'implemented' },
       },
       '/departments': { get: { operationId: 'listDepartments' } },
-      '/biometric/devices': { post: { 'x-implementation-status': 'planned' } },
+      '/biometric/devices': { post: { 'x-implementation-status': 'implemented' } },
+      '/sessions/qr-signing-keys': {
+        get: { 'x-implementation-status': 'implemented' },
+      },
       '/sessions': { post: { 'x-implementation-status': 'implemented' } },
       '/attendance/verify': { post: { 'x-implementation-status': 'planned' } },
       '/audit': { get: { 'x-implementation-status': 'planned' } },

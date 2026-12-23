@@ -47,10 +47,127 @@ export const sessionsOpenApiPaths = {
     },
   },
   '/sessions/{id}/qr-token': {
-    post: plannedOperation('Sessions', 'createQrToken', 'Issue a rotating QR token', 'LECTURER', 'id'),
+    post: {
+      tags: ['Sessions'],
+      operationId: 'createQrToken',
+      summary: 'Issue a rotating QR token',
+      security: [{ bearerAuth: [] }],
+      'x-required-access': 'LECTURER',
+      'x-implementation-status': 'implemented',
+      parameters: [
+        {
+          name: 'id',
+          in: 'path',
+          required: true,
+          schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
+        },
+      ],
+      responses: {
+        '200': {
+          description: 'An EdDSA-signed QR token valid for 20 seconds.',
+          headers: {
+            'Cache-Control': {
+              schema: { type: 'string', enum: ['no-store'] },
+            },
+          },
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['qr_token'],
+                properties: {
+                  qr_token: {
+                    type: 'object',
+                    required: ['token', 'token_id', 'expires_at', 'expires_in'],
+                    properties: {
+                      token: { type: 'string' },
+                      token_id: { type: 'string', format: 'uuid' },
+                      expires_at: { type: 'string', format: 'date-time' },
+                      expires_in: { type: 'integer', enum: [20] },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        '400': { description: 'The session ID or request body is invalid.' },
+        '401': { description: 'A valid lecturer bearer token is required.' },
+        '403': { description: 'LECTURER access is required.' },
+        '404': { description: 'The owned session was not found.' },
+        '409': { description: 'The session is not open.' },
+        '503': { description: 'QR signing keys are not configured.' },
+      },
+    },
   },
   '/sessions/{id}/close': {
-    patch: plannedOperation('Sessions', 'closeSession', 'Close an attendance session', 'LECTURER', 'id'),
+    patch: {
+      tags: ['Sessions'],
+      operationId: 'closeSession',
+      summary: 'Close an attendance session',
+      description:
+        'Closes only a session owned by the authenticated lecturer. The server close timestamp anchors the offline-sync windows.',
+      security: [{ bearerAuth: [] }],
+      'x-required-access': 'LECTURER',
+      'x-implementation-status': 'implemented',
+      parameters: [
+        {
+          name: 'id',
+          in: 'path',
+          required: true,
+          schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
+        },
+      ],
+      responses: {
+        '200': { description: 'The session has been closed.' },
+        '400': { description: 'The session ID or request body is invalid.' },
+        '401': { description: 'A valid lecturer bearer token is required.' },
+        '403': { description: 'LECTURER access is required.' },
+        '404': { description: 'The owned session was not found.' },
+        '409': { description: 'The session is already closed.' },
+      },
+    },
+  },
+  '/sessions/qr-signing-keys': {
+    get: {
+      tags: ['Sessions'],
+      operationId: 'getQrSigningKeys',
+      summary: 'Get public QR token verification keys',
+      description:
+        'Returns active and configured previous Ed25519 public keys. Private signing key material is never returned.',
+      'x-implementation-status': 'implemented',
+      responses: {
+        '200': {
+          description: 'The public QR verification keys.',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['keys'],
+                properties: {
+                  keys: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      required: ['kid', 'kty', 'crv', 'x', 'alg', 'use'],
+                      properties: {
+                        kid: { type: 'string' },
+                        kty: { type: 'string', enum: ['OKP'] },
+                        crv: { type: 'string', enum: ['Ed25519'] },
+                        x: { type: 'string' },
+                        alg: { type: 'string', enum: ['EdDSA'] },
+                        use: { type: 'string', enum: ['sig'] },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        '503': { description: 'QR signing keys are not configured.' },
+      },
+    },
   },
   '/sessions/{id}/attendance': {
     get: plannedOperation(

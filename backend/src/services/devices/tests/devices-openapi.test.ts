@@ -38,18 +38,18 @@ describe('device OpenAPI contract', () => {
     );
   });
 
-  it('marks device operations as planned', async () => {
+  it('documents implemented device operations', async () => {
     const response = await request(app).get('/api/openapi.json');
 
     expect(
       response.body.paths['/biometric/devices/challenge'].post['x-implementation-status'],
-    ).toBe('planned');
+    ).toBe('implemented');
     expect(
       response.body.paths['/biometric/devices'].post['x-implementation-status'],
-    ).toBe('planned');
+    ).toBe('implemented');
     expect(
       response.body.paths['/biometric/devices/{id}'].delete['x-implementation-status'],
-    ).toBe('planned');
+    ).toBe('implemented');
   });
 
   it('includes the required revocation path parameter', async () => {

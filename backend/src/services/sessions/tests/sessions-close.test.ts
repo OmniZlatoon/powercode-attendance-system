@@ -16,16 +16,16 @@ beforeEach(() => {
 });
 
 describe('session closure requirements', () => {
-  it('does not close a session in the planned state', async () => {
+  it('requires lecturer authentication before session closure', async () => {
     const response = await request(app)
       .patch('/api/sessions/12/close')
       .send({});
 
-    expect(response.status).toBe(501);
+    expect(response.status).toBe(401);
     expect(queryMock).not.toHaveBeenCalled();
   });
 
-  it('does not expose closed_at or CLOSED status before implementation', async () => {
+  it('does not expose closure state to an unauthenticated caller', async () => {
     const response = await request(app)
       .patch('/api/sessions/12/close')
       .send({});
@@ -34,7 +34,7 @@ describe('session closure requirements', () => {
     expect(response.body).not.toHaveProperty('status', 'CLOSED');
   });
 
-  it('does not allow attendance roster access in the planned state', async () => {
+  it('keeps the not-yet-implemented attendance roster endpoint explicit', async () => {
     const response = await request(app).get('/api/sessions/12/attendance');
 
     expect(response.status).toBe(501);

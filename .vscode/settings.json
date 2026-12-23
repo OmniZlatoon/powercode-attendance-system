@@ -1,0 +1,5 @@
+{
+    "devin.defaultModel": "gpt-6-3-astra-high",
+    "devin.defaultThoughtLevel": "high",
+    "devin.defaultSpeed": "standard"
+}

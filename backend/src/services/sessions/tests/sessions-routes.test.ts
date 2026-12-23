@@ -22,8 +22,8 @@ afterEach(() => {
 describe('session API routes', () => {
   it.each([
     ['post', '/api/sessions', 401, 'AUTHENTICATION_REQUIRED'],
-    ['post', '/api/sessions/12/qr-token', 501, 'NOT_IMPLEMENTED'],
-    ['patch', '/api/sessions/12/close', 501, 'NOT_IMPLEMENTED'],
+    ['post', '/api/sessions/12/qr-token', 401, 'AUTHENTICATION_REQUIRED'],
+    ['patch', '/api/sessions/12/close', 401, 'AUTHENTICATION_REQUIRED'],
     ['get', '/api/sessions/12/attendance', 501, 'NOT_IMPLEMENTED'],
   ] as const)(
     '%s %s returns its expected status and error code',

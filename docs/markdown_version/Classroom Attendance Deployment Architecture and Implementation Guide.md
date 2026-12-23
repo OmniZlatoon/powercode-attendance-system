@@ -117,12 +117,35 @@ The backend service (backend/) runs as an always-on Node.js 20 LTS Alpine contai
 - **Zero cold-start latency:** Because the container runs continuously on Hetzner CX23, cryptographic verification (crypto.service.ts), challenge nonce issuance (challenge.service.ts), and geofence/Wi-Fi telemetry checks (presence.service.ts) execute in milliseconds, keeping total online check-in time well below the 3-second (< 3,000 ms) ceiling.
 ### 4.2 Express Proxy & Campus IP Gate Configuration
 
-To enforce FR-17 and NFR-04 (0% off-campus sync acceptance), Express must be configured to trust Caddy's forwarding header:
-1. Enable Trust Proxy in src/app.ts: Add app.set('trust proxy', 1); before registering routes so req.ip extracts the student device's real campus router public IP from X-Forwarded-For rather than Caddy's internal Docker container IP (172.x.x.x).
-2. Campus CIDR Validation (campusNetworkGate.middleware.ts): When POST /api/attendance/verify receives a payload with sync_mode = 'OFFLINE_CAMPUS_SYNC', the middleware verifies that req.ip falls inside the university's configured CAMPUS_CIDR_RANGES . Requests from mobile carrier IPs or off-campus home Wi-Fi are
+To enforce FR-17 and NFR-04 (0% off-campus sync acceptance), Express must only trust a verified Caddy proxy:
+1. Configure `TRUSTED_PROXY_CIDRS` with only the exact Caddy proxy peer address/range and restrict backend network access so clients cannot connect directly from that range. The backend validates these CIDRs and uses Express's `req.ip`; do not use `app.set('trust proxy', 1)` or trust arbitrary forwarded headers. With no trusted proxy range configured, forwarded headers are ignored.
+2. Campus CIDR Validation (`campusNetworkGate.middleware.ts`): When POST /api/attendance/verify receives a payload with sync_mode = 'OFFLINE_CAMPUS_SYNC', the middleware verifies that `req.ip` falls inside the university's configured `CAMPUS_WIFI_BASELINE_JSON` ranges. Requests from mobile carrier IPs or off-campus home Wi-Fi are
 
 rejected immediately and logged in security_audit_logs, keeping the bundle safely queued on the student's phone until they return to campus.
-### 4.3 Production Environment Variables (backend/.env)
+
+### 4.3 Express Rate Limiting & Transport Headers
+
+The API applies in-memory per-client-IP limits over a rolling 15-minute window:
+
+- General API: 1,200 requests per IP.
+- Public student registration/login and staff login: 120 requests per IP, in
+  addition to the general limit.
+- Liveness and readiness endpoints are exempt for container health checks.
+
+Tune the limits with `API_RATE_LIMIT_MAX` and `AUTH_RATE_LIMIT_MAX` after
+reviewing pilot traffic, particularly when many students share a campus NAT
+address. A 429 response includes standard rate-limit headers and `Retry-After`.
+The default memory store is for this single-process deployment; use a shared
+store before running multiple API replicas.
+
+Caddy terminates TLS and redirects public HTTP to HTTPS. Express does not
+redirect because it only accepts private-network proxy traffic. In production,
+Express Helmet and Caddy use the same one-year HSTS policy with
+`includeSubDomains; preload`; Caddy replaces the upstream header before
+returning the response so there is one consistent HSTS header. Do not enable
+subdomain coverage or preload until every subdomain is HTTPS-ready.
+
+### 4.4 Production Environment Variables (backend/.env)
 
 All secrets belong in `/opt/powercode-attendance/backend/.env`, outside Git, with file permissions set to `600`. The values shown are examples; replace the sample credentials with unique generated secrets before deployment.
 
@@ -172,6 +195,7 @@ attendance.yourdomain.com {
     encode zstd gzip
 
     header {
+        -Strict-Transport-Security
         Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
         X-Content-Type-Options "nosniff"
         X-Frame-Options "DENY"

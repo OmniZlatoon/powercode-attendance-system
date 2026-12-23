@@ -3,8 +3,10 @@ import express from 'express';
 import helmet from 'helmet';
 import swaggerUi from 'swagger-ui-express';
 import { parseAllowedOrigins } from './config/allowed-origins';
+import { parseRateLimitConfig } from './config/rate-limits';
 import { parseTrustedProxyCidrs } from './config/trusted-proxies';
 import { HttpError } from './middleware/http-error';
+import { createRateLimiters } from './middleware/rate-limit';
 import { openApiDocument } from './openapi/document';
 import { academicRoutes } from './services/academic/routes/academic.routes';
 import { attendanceRoutes } from './services/attendance/routes/attendance.routes';
@@ -23,6 +25,7 @@ export function createApp() {
     process.env.SWAGGER_ENABLED === 'true' ||
     (process.env.SWAGGER_ENABLED !== 'false' && process.env.NODE_ENV !== 'production');
   const trustedProxyCidrs = parseTrustedProxyCidrs(process.env.TRUSTED_PROXY_CIDRS);
+  const rateLimiters = createRateLimiters(parseRateLimitConfig());
 
   if (process.env.TRUST_PROXY === 'true' && trustedProxyCidrs.length === 0) {
     throw new Error(
@@ -49,8 +52,25 @@ export function createApp() {
     );
   }
 
-  app.use(helmet());
+  app.use(
+    helmet({
+      strictTransportSecurity:
+        process.env.NODE_ENV === 'production'
+          ? {
+              maxAge: 31_536_000,
+              includeSubDomains: true,
+              preload: true,
+            }
+          : false,
+    }),
+  );
+  app.use('/api', rateLimiters.api);
   app.use(express.json({ limit: '1mb' }));
+  app.post('/api/auth/student/register', rateLimiters.auth);
+  app.post('/api/auth/student/login', rateLimiters.auth);
+  app.post('/api/auth/login', rateLimiters.auth);
+  app.post('/api/biometric/devices/challenge', rateLimiters.auth);
+  app.post('/api/biometric/devices', rateLimiters.auth);
   if (swaggerEnabled) {
     app.get('/api/openapi.json', (_request, response) => {
       response.json(openApiDocument);
