@@ -52,8 +52,9 @@ grey borders and compact, consistent control sizing. Switching between
 Sign In and Create Account uses a short, direction-aware slide-in transition.
 
 The mobile API client calls `GET /api/departments`,
-`POST /api/auth/student/register`, `POST /api/auth/student/login`, and
-`GET /api/auth/student/me`. Requests have a 15-second timeout and validate
+`POST /api/auth/student/register`, `POST /api/auth/student/login`,
+`GET /api/auth/student/me`, and the P3-02 device-enrollment challenge and
+registration endpoints. Requests have a 15-second timeout and validate
 response shapes before data is used. The department list is public for
 onboarding; the backend seeds `SOFTWARE ENGINEERING` when it is not already
 present. Department creation is restricted to `ADMIN` and `SUPER_ADMIN`.
@@ -82,8 +83,12 @@ so rebuild the Android app to include it. For iOS, the font is registered in
 
 Native biometric availability and local P-256 device-key registration are
 implemented in the existing native module. They are intentionally not called
-by the mock onboarding flow. The backend enrollment challenge and public-key
-registration flow are not implemented.
+by the mock onboarding flow. The backend issues a student-bound enrollment
+challenge, but `POST /api/biometric/devices` remains fail-closed until Android
+Key Attestation and Apple App Attest verification are available and configured.
+No device is activated based only on client-supplied key metadata. The binding
+screen and end-to-end enrollment flow are not yet integrated; those remain in
+the subsequent mobile task.
 
 ## Validate the mobile app
 
@@ -107,7 +112,10 @@ Android reports whether a strong biometric is supported, enrolled, or temporaril
 
 `registerDevice()` in `src/native/biometricAttendance.ts` asks the existing native module to create or return the device's non-exportable ECDSA P-256 public-key metadata. Android stores a per-install key in Android Keystore and reports its TEE/StrongBox security level. iOS stores the key in Secure Enclave with `WhenUnlockedThisDeviceOnly` and `.biometryCurrentSet` access control. Both use a biometric-only policy and return the public key as base64 SubjectPublicKeyInfo DER; neither returns or logs private-key or biometric data. The operation does not display an authentication prompt or contact the server.
 
-The backend enrollment challenge, attestation-chain handling, and `POST /api/biometric/devices` request are separate integration work. See [P3-01 implementation and test notes](./docs/biometric-device-key-generation.md).
+The native module does not yet return platform attestation evidence. The
+challenge API is available, but attestation-chain handling and successful
+`POST /api/biometric/devices` registration remain gated as described above.
+See [P3-01 implementation and test notes](./docs/biometric-device-key-generation.md).
 
 ## Android build documentation
 

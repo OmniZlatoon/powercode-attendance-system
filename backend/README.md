@@ -57,15 +57,68 @@ The OpenAPI document aggregates the SRS endpoint contracts. Health, public
 department listing, role-protected department creation, student
 registration/login/profile retrieval, staff authentication
 (`POST /api/auth/login`), staff account creation (`POST /api/staff`), and
-lecturer session creation (`POST /api/sessions`) are implemented. Session
-creation requires an active lecturer assigned to the requested course,
-validates the lecture-hall coordinates and 30–50 m radius, and restricts the
-configured session subnet to the approved campus CIDRs. Unimplemented
-documented routes return an explicit HTTP 501 response; they do not simulate
-successful writes or authentication. In particular, attendance verification
-is still unimplemented and cannot create attendance records.
+lecturer session creation (`POST /api/sessions`) are implemented. P3-02 also
+implements student enrollment-challenge issuance, administrator device
+revocation, lecturer QR-token issuance, session closure, and public QR
+verification-key discovery. Device registration verifies Android hardware key
+attestation or Apple App Attest evidence, binds it to the one-time student
+challenge and submitted P-256 key, consumes the challenge and persists the
+device plus audit event in one transaction. It fails closed with HTTP 503
+until platform trust and app-identity configuration is complete; client-claimed
+security levels do not activate devices. Session creation requires an active
+lecturer assigned to the requested course, validates the lecture-hall
+coordinates and 30–50 m radius, and restricts the configured session subnet to
+the approved campus CIDRs.
+Remaining unimplemented documented routes return an explicit HTTP 501 response;
+they do not simulate successful writes or authentication. In particular,
+attendance verification is still unimplemented and cannot create attendance
+records.
 Offline-sync requests to that route are first rejected unless the server-
 observed client IP belongs to the configured campus CIDRs.
+
+QR tokens use EdDSA JWS with a 20-second lifetime. Generate the private key
+outside the repository and configure `QR_SIGNING_KEY_ID` and
+`QR_SIGNING_PRIVATE_KEY` in the API server's secret manager; never place the
+private key in mobile or web bundles. The public-key endpoint returns the
+active key and keys listed in `QR_SIGNING_PREVIOUS_PUBLIC_KEYS_JSON`; retain
+previous keys only long enough to verify tokens issued before rotation.
+
+### Device attestation configuration
+
+Device registration remains unavailable until these values are supplied in
+protected API-server configuration:
+
+- Android: `ANDROID_ATTESTATION_PACKAGE_NAME` (currently
+  `com.powercode.attendance`), one or more approved
+  `ANDROID_ATTESTATION_SIGNER_SHA256S_JSON` fingerprints, and the current
+  Google root certificates in `ANDROID_ATTESTATION_ROOT_CERTS_JSON`.
+  `ANDROID_ATTESTATION_MIN_SECURITY_LEVEL` accepts `TEE` or `STRONGBOX`;
+  `TEE` accepts hardware-backed TEE or StrongBox attestations. The API checks
+  Google’s attestation status list over HTTPS and fails closed if it cannot
+  refresh a stale list.
+- iOS: `APPLE_APP_ATTEST_TEAM_ID`, the final
+  `APPLE_APP_ATTEST_BUNDLE_ID`, `APPLE_APP_ATTEST_ENVIRONMENT`,
+  `APPLE_APP_ATTEST_ROOT_CERT_PEM`, and the exact accepted
+  `APPLE_APP_ATTEST_ALLOWED_BUNDLE_VERSIONS_JSON` values. App Attest binds its
+  proof to both the server challenge and the hash of the existing
+  Secure-Enclave signing key. This verifies app/device integrity and binds the
+  key; Apple App Attest does not directly attest that separate signing key.
+
+The repository's iOS Xcode project still has a generic example bundle
+identifier, and no production Team ID or Android signing-certificate
+fingerprints have been provided. Configure the real identifiers and signer
+fingerprints before enabling enrollment. The Android root list is the JSON
+array published at <https://android.googleapis.com/attestation/root>; its
+revocation status list is <https://android.googleapis.com/attestation/status>.
+Keep these public trust inputs current. The Apple root certificate is published
+at <https://www.apple.com/certificateauthority/Apple_App_Attestation_Root_CA.pem>.
+
+The Android `attestation_object` is base64url-encoded JSON containing
+`certificate_chain`, an ordered array of base64 DER certificates. The iOS value
+is the base64url-encoded App Attest CBOR object; iOS also sends its App Attest
+key identifier. Both platforms send the original 32-byte challenge and the
+separately registered P-256 public key. The challenge itself is stored only as
+a SHA-256 digest and can be consumed once.
 
 ### Campus Wi-Fi and trusted proxy configuration
 
@@ -99,6 +152,36 @@ directly from those ranges. Do not use a hop count or trust client-supplied
 `X-Forwarded-For`; the legacy `TRUST_PROXY=true` setting without explicit
 trusted CIDRs fails startup. With no trusted proxy ranges configured, forwarded
 headers are ignored.
+
+### HTTPS, security headers, and request limits
+
+Production TLS terminates at the public reverse proxy (Caddy), which redirects
+HTTP to HTTPS and serves the dashboard and API. Express does not redirect
+requests: it is intended to be reachable only from the private proxy network.
+In production, Helmet emits
+`Strict-Transport-Security: max-age=31536000; includeSubDomains; preload` and
+the other default security headers. Configure Caddy with the same HSTS policy
+for dashboard/static responses, replacing any upstream HSTS value so clients
+receive one consistent header. Do not enable HSTS preload or `includeSubDomains`
+unless every subdomain is HTTPS-capable.
+
+The API uses in-memory per-process rate limits over a rolling 15-minute window:
+
+- General `/api` requests: 1,200 requests per client IP.
+- Public student registration/login and staff login: 120 requests per client IP,
+  in addition to the general API limit.
+- `/api/health` and `/api/health/ready` are exempt so container and orchestrator
+  health probes continue to work under API load.
+
+The limits can be adjusted with `API_RATE_LIMIT_MAX` and
+`AUTH_RATE_LIMIT_MAX`; both must be positive integers no greater than 1,000,000.
+Responses use HTTP 429, a generic error body, standard `RateLimit` headers, and
+`Retry-After`, without exposing submitted credentials or request contents.
+The limiter keys requests by Express's resolved client IP, so configure only
+the exact trusted proxy CIDRs described above. These defaults are designed for
+the single-process pilot and campus NAT; review them against observed pilot
+traffic. The in-memory store is not shared across processes or replicas, so a
+multi-instance deployment must adopt a shared rate-limit store before scaling.
 
 For temporary mobile testing, run the API locally and expose only its API port
 with `ngrok http 4000`. Configure the ngrok HTTPS origin in the mobile app's

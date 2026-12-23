@@ -1,37 +1,28 @@
 import request from 'supertest';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../db/pool', () => ({
   pool: { query: vi.fn(), end: vi.fn() },
 }));
 
 import { createApp } from '../../../app';
+import { pool } from '../../../db/pool';
 import { createStaffAccessToken } from '../../identity/models/access-token';
 
 const app = createApp();
+const queryMock = vi.mocked(pool.query);
 
 beforeEach(() => {
-  vi.stubEnv('JWT_SECRET', 'devices-test-secret-with-at-least-thirty-two-characters');
+  vi.stubEnv('JWT_SECRET', 'devices-rbac-test-secret-with-at-least-thirty-two');
+  queryMock.mockReset();
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe('device role requirements', () => {
-  it('does not implement student challenge issuance yet', async () => {
-    const response = await request(app)
-      .post('/api/biometric/devices/challenge')
-      .send({});
-
-    expect(response.status).toBe(501);
-  });
-
-  it('does not implement student device registration yet', async () => {
-    const response = await request(app)
-      .post('/api/biometric/devices')
-      .send({ platform: 'IOS' });
-
-    expect(response.status).toBe(501);
-  });
-
-  it('does not allow lecturer revocation in the planned implementation', async () => {
+  it('does not allow lecturer revocation', async () => {
     const token = createStaffAccessToken({
       staff_id: '20',
       role: 'LECTURER',
@@ -41,11 +32,17 @@ describe('device role requirements', () => {
       .delete('/api/biometric/devices/12')
       .set('authorization', `Bearer ${token}`);
 
-    expect(response.status).toBe(501);
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe('INSUFFICIENT_ROLE');
+    expect(queryMock).not.toHaveBeenCalled();
   });
 
-  it('documents that ADMIN and SUPER_ADMIN can revoke devices', async () => {
-    for (const role of ['ADMIN', 'SUPER_ADMIN'] as const) {
+  it.each(['ADMIN', 'SUPER_ADMIN'] as const)(
+    'allows %s to reach device revocation',
+    async (role) => {
+      queryMock
+        .mockResolvedValueOnce({ rows: [] } as never)
+        .mockResolvedValueOnce({ rows: [] } as never);
       const token = createStaffAccessToken({
         staff_id: role === 'ADMIN' ? '10' : '1',
         role,
@@ -55,7 +52,9 @@ describe('device role requirements', () => {
         .delete('/api/biometric/devices/12')
         .set('authorization', `Bearer ${token}`);
 
-      expect(response.status).toBe(501);
-    }
-  });
+      expect(response.status).toBe(404);
+      expect(response.body.error.code).toBe('DEVICE_NOT_FOUND');
+      expect(queryMock).toHaveBeenCalledTimes(2);
+    },
+  );
 });

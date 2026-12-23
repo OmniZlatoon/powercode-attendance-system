@@ -1,8 +1,11 @@
 import {
   API_BASE_URL,
+  createDeviceEnrollmentChallenge,
+  getQrSigningPublicKeys,
   getDepartments,
   getStudentProfile,
   loginStudent,
+  registerBiometricDevice,
   registerStudent,
   resolveApiBaseUrl,
   type StudentProfile,
@@ -177,6 +180,136 @@ describe('student API client', () => {
     expect(options?.headers).toMatchObject({
       Authorization: 'Bearer signed-token',
     });
+  });
+
+  it('creates a validated device-enrollment challenge using the student token', async () => {
+    fetchMock.mockResolvedValue(
+      response(201, {
+        challenge_id: 'c3c6b96f-1969-4dfb-90cc-dedbe185ff56',
+        challenge: 'A'.repeat(43),
+        expires_at: '2026-01-01T00:05:00.000Z',
+      }),
+    );
+
+    await expect(createDeviceEnrollmentChallenge('student-token')).resolves.toEqual({
+      challenge_id: 'c3c6b96f-1969-4dfb-90cc-dedbe185ff56',
+      challenge: 'A'.repeat(43),
+      expires_at: '2026-01-01T00:05:00.000Z',
+    });
+
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/biometric/devices/challenge');
+    expect(options?.method).toBe('POST');
+    expect(options?.headers).toMatchObject({
+      Authorization: 'Bearer student-token',
+    });
+  });
+
+  it('rejects malformed or incorrectly sized enrollment challenges', async () => {
+    fetchMock.mockResolvedValue(
+      response(201, {
+        challenge_id: 'c3c6b96f-1969-4dfb-90cc-dedbe185ff56',
+        challenge: 'too-short',
+        expires_at: 'not-a-date',
+      }),
+    );
+
+    await expect(createDeviceEnrollmentChallenge('student-token')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+  });
+
+  it('submits only public key and attestation data, and preserves fail-closed server errors', async () => {
+    fetchMock.mockResolvedValue(
+      response(503, {
+        error: {
+          code: 'DEVICE_ATTESTATION_UNAVAILABLE',
+          message: 'Device enrollment is unavailable until platform attestation verification is configured.',
+        },
+      }),
+    );
+
+    await expect(
+      registerBiometricDevice('student-token', {
+        challenge_id: 'c3c6b96f-1969-4dfb-90cc-dedbe185ff56',
+        challenge: 'A'.repeat(43),
+        platform: 'ANDROID',
+        key_id: 'a'.repeat(64),
+        public_key_format: 'SPKI_DER_BASE64',
+        public_key: 'QUJD',
+        attestation_object: 'YWJj',
+      }),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: 'DEVICE_ATTESTATION_UNAVAILABLE',
+    });
+
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/biometric/devices');
+    expect(options?.headers).toMatchObject({
+      Authorization: 'Bearer student-token',
+    });
+    expect(JSON.parse(String(options?.body))).not.toHaveProperty('private_key');
+  });
+
+  it('accepts only public Ed25519 verification keys', async () => {
+    fetchMock.mockResolvedValue(
+      response(200, {
+        keys: [
+          {
+            kid: 'qr-key-2026-01',
+            kty: 'OKP',
+            crv: 'Ed25519',
+            x: 'A'.repeat(43),
+            alg: 'EdDSA',
+            use: 'sig',
+          },
+        ],
+      }),
+    );
+
+    await expect(getQrSigningPublicKeys()).resolves.toEqual([
+      {
+        kid: 'qr-key-2026-01',
+        kty: 'OKP',
+        crv: 'Ed25519',
+        x: 'A'.repeat(43),
+        alg: 'EdDSA',
+        use: 'sig',
+      },
+    ]);
+
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/sessions/qr-signing-keys');
+    expect(options?.headers).not.toHaveProperty('Authorization');
+  });
+
+  it('rejects private or duplicate QR verification keys', async () => {
+    const publicKey = {
+      kid: 'qr-key-2026-01',
+      kty: 'OKP',
+      crv: 'Ed25519',
+      x: 'A'.repeat(43),
+      alg: 'EdDSA',
+      use: 'sig',
+    };
+    fetchMock.mockResolvedValueOnce(
+      response(200, {
+        keys: [{ ...publicKey, d: 'private-key-material' }],
+      }),
+    );
+
+    await expect(getQrSigningPublicKeys()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      response(200, { keys: [publicKey, publicKey] }),
+    );
+    await expect(getQrSigningPublicKeys()).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('preserves safe API error codes and messages for form feedback', async () => {

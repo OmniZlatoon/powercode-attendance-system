@@ -10,12 +10,13 @@ import { createApp } from '../../../app';
 const app = createApp();
 
 describe('rotating QR and replay protection requirements', () => {
-  it('does not issue a QR token from the planned session route', async () => {
+  it('requires lecturer authentication before QR token issuance', async () => {
     const response = await request(app)
       .post('/api/sessions/12/qr-token')
       .send({});
 
-    expect(response.status).toBe(501);
+    expect(response.status).toBe(401);
+    expect(response.body.error.code).toBe('AUTHENTICATION_REQUIRED');
   });
 
   it('does not accept QR replay in verification', async () => {
@@ -27,11 +28,12 @@ describe('rotating QR and replay protection requirements', () => {
     expect(second.status).toBe(501);
   });
 
-  it('does not expose an issued QR token from a planned route', async () => {
+  it('does not expose a QR token to an unauthenticated caller', async () => {
     const response = await request(app)
       .post('/api/sessions/12/qr-token')
       .send({});
 
+    expect(response.status).toBe(401);
     expect(response.body).not.toHaveProperty('qr_token');
   });
 });

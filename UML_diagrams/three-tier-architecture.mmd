@@ -1,0 +1,139 @@
+%% PowerCode Classroom Attendance System — complete target 3-tier architecture
+%% Source: docs/markdown_version/classroom_attendance_SRS.md (v1.2)
+flowchart TB
+  classDef tier fill:#f8f9fa,stroke:#212529,stroke-width:2px,color:#212529
+  classDef client fill:#e7f1ff,stroke:#0d6efd,color:#212529
+  classDef security fill:#fff3cd,stroke:#b8860b,color:#212529
+  classDef service fill:#eaf7ef,stroke:#198754,color:#212529
+  classDef database fill:#fce8f3,stroke:#a61e4d,color:#212529
+  classDef external fill:#f1f3f5,stroke:#495057,color:#212529
+  classDef constraint fill:#fff,stroke:#dc3545,stroke-dasharray: 5 5,color:#842029
+
+  subgraph PT["Presentation Tier — student and staff channels"]
+    direction LR
+    Student(("Student")):::external
+    Lecturer(("Lecturer")):::external
+    Admin(("Admin / Super Admin")):::external
+
+    subgraph Mobile["Student mobile app — React Native + TypeScript"]
+      direction TB
+      Onboard["Onboarding / Student auth\nMatricule or email + password"]:::client
+      Scan["QR scanner\nVision Camera"]:::client
+      Signals["Presence capture\nGPS + SSID/BSSID/gateway"]:::client
+      Native["Native biometric module\nKotlin / Swift"]:::security
+      KeyStore["Android Keystore (TEE/StrongBox)\nor Apple Secure Enclave\nnon-exportable ECDSA P-256 private key"]:::security
+      Queue["Encrypted offline queue\nMMKV / SQLite\nQUEUED_CAMPUS_SYNC"]:::security
+      SyncGate["Client campus sync gate\nNetInfo: campus Wi-Fi only"]:::security
+      History["Attendance history"]:::client
+      Scan --> Signals
+      Scan --> Native --> KeyStore
+      Native --> Queue --> SyncGate
+    end
+
+    subgraph Web["Lecturer & administrator web dashboard — React + TypeScript"]
+      direction TB
+      StaffAuth["Staff authentication\nLECTURER / ADMIN / SUPER_ADMIN"]:::client
+      SessionControl["Session Control\ncourse, room GPS, radius, Wi-Fi subnet"]:::client
+      QRDisplay["Live QR Display\nrotating high-contrast QR + countdown"]:::client
+      Roster["Live roster & exports"]:::client
+      Review["Review Queue\nPRESENT / REJECTED decisions"]:::client
+      DeviceAdmin["Device administration\nrevoke / re-enrol / manual exception"]:::client
+      SystemAdmin["System administration\ndepartments, courses, staff"]:::client
+      SessionControl --> QRDisplay
+    end
+
+    Projector["Classroom laptop / projector"]:::external
+    Student --> Onboard
+    Student --> Scan
+    Lecturer --> StaffAuth
+    Lecturer --> SessionControl
+    Lecturer --> Roster
+    Lecturer --> Review
+    Admin --> DeviceAdmin
+    Admin --> SystemAdmin
+    QRDisplay -->|"projects rotating QR"| Projector -->|"student scans"| Scan
+  end
+
+  subgraph AT["Application Tier — authoritative Node.js / Express REST API"]
+    direction TB
+    TLS["HTTPS / TLS termination\nCaddy in production"]:::security
+    API["Express API composition root\nJSON REST API"]:::service
+    Auth["Identity & RBAC\nseparate student/staff JWTs\nchannel + session-owner checks"]:::security
+    Academic["Academic governance\ndepartments, courses, staff roles"]:::service
+    Device["Device enrolment service\n32-byte challenge, attestation,\n1 ACTIVE device per student"]:::service
+    Session["Class session service\nopen/close session, signed QR\n15–30 second TTL"]:::service
+    Attendance["Attendance verification service\nchallenge, ECDSA verification,\nreplay and uniqueness checks"]:::service
+    Presence["Presence evaluator\ngeofence (30–50 m) + Wi-Fi rules"]:::security
+    CampusGate["Campus network gate\nserver IP/CIDR check for offline sync"]:::security
+    Audit["Audit service\nappend-only security/governance events"]:::service
+    Status["Decision engine\nPRESENT / REVIEW_REQUIRED / REJECTED"]:::service
+    TLS --> API
+    API --> Auth
+    API --> Academic
+    API --> Device
+    API --> Session
+    API --> Attendance
+    API --> Audit
+    Attendance --> Presence
+    Attendance --> CampusGate
+    Attendance --> Status
+  end
+
+  subgraph DT["Data Tier — PostgreSQL 16 (normalized relational data)"]
+    direction TB
+    DB[("PostgreSQL\ntransactional integrity + shared connection pool")]:::database
+    subgraph IdentityData["Identity and academic data"]
+      Departments["departments"]:::database
+      Students["students\nmatricule_number PK"]:::database
+      Staff["staff\nstaff_id + role"]:::database
+      Courses["courses"]:::database
+    end
+    subgraph OperationsData["Device, session, attendance, and audit data"]
+      Devices["biometric_devices\npublic key + status only"]:::database
+      Sessions["attendance_sessions\nroom and session rules"]:::database
+      Challenges["authentication_challenges\nsingle-use nonce / QR token"]:::database
+      Records["attendance_records\nUNIQUE(matricule_number, session_id)"]:::database
+      Logs["security_audit_logs\nimmutable append-only"]:::database
+    end
+    Privacy["Never stored: biometric templates, images,\nfingerprints, or private keys"]:::constraint
+    DB --- Departments & Students & Staff & Courses & Devices & Sessions & Challenges & Records & Logs
+    Students -->|"department_id"| Departments
+    Devices -->|"matricule_number"| Students
+    Sessions -->|"course_id, staff_id"| Courses
+    Sessions -->|"staff_id"| Staff
+    Challenges -->|"student, device, session"| Students
+    Challenges --> Devices
+    Challenges --> Sessions
+    Records -->|"student, device, challenge, session"| Students
+    Records --> Devices
+    Records --> Challenges
+    Records --> Sessions
+  end
+
+  Onboard -->|"HTTPS: register, login, profile"| TLS
+  StaffAuth -->|"HTTPS: staff login"| TLS
+  SessionControl -->|"HTTPS: session lifecycle"| TLS
+  QRDisplay -->|"HTTPS: request signed QR token"| TLS
+  Roster -->|"HTTPS: attendance roster"| TLS
+  Review -->|"HTTPS: review decision"| TLS
+  DeviceAdmin -->|"HTTPS: revoke / exception"| TLS
+  SystemAdmin -->|"HTTPS: governance"| TLS
+  Scan -->|"online path: QR token + telemetry"| TLS
+  TLS -->|"server nonce within 3 seconds"| Native
+  Native -->|"ECDSA signature + telemetry"| TLS
+  SyncGate -->|"offline path: campus Wi-Fi only\nsigned bundle"| TLS
+
+  API -->|"SQL transactions"| DB
+  Auth --> Students
+  Auth --> Staff
+  Academic --> Departments
+  Academic --> Courses
+  Academic --> Staff
+  Device --> Devices
+  Session --> Sessions
+  Attendance --> Challenges
+  Status --> Records
+  Audit --> Logs
+  CampusGate -->|"accept only authorized campus IP/CIDR"| Records
+
+  class PT,AT,DT tier

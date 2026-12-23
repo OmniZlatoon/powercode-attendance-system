@@ -18,6 +18,7 @@ describe('session OpenAPI contract', () => {
     expect(response.body.paths).toHaveProperty('/sessions/{id}/qr-token');
     expect(response.body.paths).toHaveProperty('/sessions/{id}/close');
     expect(response.body.paths).toHaveProperty('/sessions/{id}/attendance');
+    expect(response.body.paths).toHaveProperty('/sessions/qr-signing-keys');
   });
 
   it('defines lecturer access for session creation, QR, and closure', async () => {
@@ -48,10 +49,10 @@ describe('session OpenAPI contract', () => {
     );
     expect(
       response.body.paths['/sessions/{id}/qr-token'].post['x-implementation-status'],
-    ).toBe('planned');
+    ).toBe('implemented');
     expect(
       response.body.paths['/sessions/{id}/close'].patch['x-implementation-status'],
-    ).toBe('planned');
+    ).toBe('implemented');
     expect(
       response.body.paths['/sessions/{id}/attendance'].get['x-implementation-status'],
     ).toBe('planned');

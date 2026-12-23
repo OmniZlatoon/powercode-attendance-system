@@ -17,6 +17,17 @@ export interface AttendanceSession {
   status: SessionStatus;
 }
 
+export interface OwnedSessionState {
+  id: string;
+  status: SessionStatus;
+}
+
+export interface ClosedAttendanceSession {
+  id: string;
+  status: 'CLOSED';
+  closed_at: string;
+}
+
 function isInvalidNetworkInput(error: unknown): boolean {
   return (
     typeof error === 'object' &&
@@ -119,4 +130,46 @@ export async function createAttendanceSession(
   } finally {
     client.release(releaseError);
   }
+}
+
+export async function getOwnedSessionState(
+  staffId: string,
+  sessionId: string,
+): Promise<OwnedSessionState | null> {
+  const result = await pool.query<OwnedSessionState>(
+    `SELECT id::text, status
+       FROM sessions.attendance_sessions
+      WHERE id = $1::bigint
+        AND staff_id = $2::bigint`,
+    [sessionId, staffId],
+  );
+  return result.rows[0] ?? null;
+}
+
+export async function closeAttendanceSession(
+  staffId: string,
+  sessionId: string,
+): Promise<ClosedAttendanceSession | null> {
+  const result = await pool.query<ClosedAttendanceSession>(
+    `WITH closed AS (
+       UPDATE sessions.attendance_sessions
+          SET status = 'CLOSED',
+              closed_at = now()
+        WHERE id = $1::bigint
+          AND staff_id = $2::bigint
+          AND status = 'OPEN'
+        RETURNING id, status, closed_at
+     ),
+     audit_event AS (
+       INSERT INTO audit.security_audit_logs
+         (actor_id, actor_type, event_type, outcome, metadata_json)
+       SELECT $2, 'STAFF', 'SESSION_CLOSED', 'SUCCESS',
+              jsonb_build_object('session_id', closed.id::text)
+         FROM closed
+       RETURNING id
+     )
+     SELECT id::text, status, closed_at::text FROM closed`,
+    [sessionId, staffId],
+  );
+  return result.rows[0] ?? null;
 }

@@ -41,6 +41,41 @@ export type StudentSession = {
   student: StudentProfile;
 };
 
+export type DeviceEnrollmentChallenge = {
+  challenge_id: string;
+  challenge: string;
+  expires_at: string;
+};
+
+export type DevicePlatform = 'ANDROID' | 'IOS';
+
+export type BiometricDeviceRegistrationInput = {
+  challenge_id: string;
+  challenge: string;
+  platform: DevicePlatform;
+  key_id: string;
+  public_key_format: 'SPKI_DER_BASE64';
+  public_key: string;
+  attestation_key_id?: string;
+  attestation_object: string;
+};
+
+export type BiometricDevice = {
+  id: string;
+  platform: DevicePlatform;
+  key_id: string;
+  status: 'ACTIVE';
+};
+
+export type QrSigningPublicKey = {
+  kid: string;
+  kty: 'OKP';
+  crv: 'Ed25519';
+  x: string;
+  alg: 'EdDSA';
+  use: 'sig';
+};
+
 export class ApiClientError extends Error {
   readonly status: number;
   readonly code: string;
@@ -134,6 +169,86 @@ function parseStudentProfile(value: unknown): StudentProfile | null {
     department_name: value.department_name,
     level: value.level,
   };
+}
+
+function parseDeviceEnrollmentChallenge(
+  value: unknown,
+): DeviceEnrollmentChallenge | null {
+  if (
+    !isRecord(value) ||
+    typeof value.challenge_id !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value.challenge_id,
+    ) ||
+    typeof value.challenge !== 'string' ||
+    !/^[A-Za-z0-9_-]{43}$/.test(value.challenge) ||
+    typeof value.expires_at !== 'string' ||
+    !Number.isFinite(Date.parse(value.expires_at))
+  ) {
+    return null;
+  }
+  return {
+    challenge_id: value.challenge_id,
+    challenge: value.challenge,
+    expires_at: value.expires_at,
+  };
+}
+
+function parseBiometricDevice(value: unknown): BiometricDevice | null {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== 'string' ||
+    !/^[1-9]\d*$/.test(value.id) ||
+    (value.platform !== 'ANDROID' && value.platform !== 'IOS') ||
+    typeof value.key_id !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(value.key_id) ||
+    value.status !== 'ACTIVE'
+  ) {
+    return null;
+  }
+  return {
+    id: value.id,
+    platform: value.platform,
+    key_id: value.key_id,
+    status: 'ACTIVE',
+  };
+}
+
+function parseQrSigningPublicKeys(value: unknown): QrSigningPublicKey[] | null {
+  if (!isRecord(value) || !Array.isArray(value.keys) || value.keys.length > 9) {
+    return null;
+  }
+  const keys: QrSigningPublicKey[] = [];
+  const seenKids = new Set<string>();
+  for (const candidate of value.keys) {
+    if (
+      !isRecord(candidate) ||
+      Object.keys(candidate).some(
+        (key) => !['kid', 'kty', 'crv', 'x', 'alg', 'use'].includes(key),
+      ) ||
+      typeof candidate.kid !== 'string' ||
+      !/^[A-Za-z0-9._-]{1,64}$/.test(candidate.kid) ||
+      seenKids.has(candidate.kid) ||
+      candidate.kty !== 'OKP' ||
+      candidate.crv !== 'Ed25519' ||
+      typeof candidate.x !== 'string' ||
+      !/^[A-Za-z0-9_-]{43}$/.test(candidate.x) ||
+      candidate.alg !== 'EdDSA' ||
+      candidate.use !== 'sig'
+    ) {
+      return null;
+    }
+    seenKids.add(candidate.kid);
+    keys.push({
+      kid: candidate.kid,
+      kty: 'OKP',
+      crv: 'Ed25519',
+      x: candidate.x,
+      alg: 'EdDSA',
+      use: 'sig',
+    });
+  }
+  return keys;
 }
 
 async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
@@ -318,4 +433,55 @@ export async function getStudentProfile(
     );
   }
   return student;
+}
+
+export async function createDeviceEnrollmentChallenge(
+  accessToken: string,
+): Promise<DeviceEnrollmentChallenge> {
+  const body = await requestJson('/biometric/devices/challenge', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const challenge = parseDeviceEnrollmentChallenge(body);
+  if (!challenge) {
+    throw new ApiClientError(
+      200,
+      'INVALID_RESPONSE',
+      'The device enrollment challenge was invalid.',
+    );
+  }
+  return challenge;
+}
+
+export async function registerBiometricDevice(
+  accessToken: string,
+  input: BiometricDeviceRegistrationInput,
+): Promise<BiometricDevice> {
+  const body = await requestJson('/biometric/devices', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify(input),
+  });
+  const device = isRecord(body) ? parseBiometricDevice(body.device) : null;
+  if (!device) {
+    throw new ApiClientError(
+      200,
+      'INVALID_RESPONSE',
+      'The device registration response was invalid.',
+    );
+  }
+  return device;
+}
+
+export async function getQrSigningPublicKeys(): Promise<QrSigningPublicKey[]> {
+  const body = await requestJson('/sessions/qr-signing-keys');
+  const keys = parseQrSigningPublicKeys(body);
+  if (!keys || keys.length === 0) {
+    throw new ApiClientError(
+      200,
+      'INVALID_RESPONSE',
+      'The QR verification key list was invalid.',
+    );
+  }
+  return keys;
 }
