@@ -16,11 +16,14 @@ import AppText from '../components/AppText';
 import {
   ApiClientError,
   getDepartments,
+  loginStudent,
   registerStudent,
   type Department,
   type StudentLevel,
   type StudentProfile,
+  type StudentSession,
 } from '../services/api';
+import { registerDeviceForCurrentPlatform } from '../services/device-enrollment';
 import { useAuthStore } from '../state/authStore';
 import { colors, typography } from '../theme';
 
@@ -91,6 +94,8 @@ export default function OnboardingScreen({
   const [bindingStudent, setBindingStudent] = useState<StudentProfile | null>(
     null,
   );
+  const [enrollmentSession, setEnrollmentSession] =
+    useState<StudentSession | null>(null);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [departmentsLoading, setDepartmentsLoading] = useState(true);
   const [departmentError, setDepartmentError] = useState('');
@@ -108,6 +113,10 @@ export default function OnboardingScreen({
   const matriculePrefill = useAuthStore(state => state.matriculePrefill);
   const setMatriculePrefill = useAuthStore(state => state.setMatriculePrefill);
   const signIn = useAuthStore(state => state.signIn);
+  const signInWithBiometrics = useAuthStore(
+    state => state.signInWithBiometrics,
+  );
+  const signInWithSession = useAuthStore(state => state.signInWithSession);
 
   const loadDepartments = useCallback(async () => {
     setDepartmentsLoading(true);
@@ -174,6 +183,30 @@ export default function OnboardingScreen({
     }
   };
 
+  const handleBiometricSignIn = async () => {
+    setFormError('');
+    setStatusMessage('');
+    const trimmedIdentifier = identifier.trim();
+    if (!/^LMUI-\d{2}-\d{4}$/i.test(trimmedIdentifier)) {
+      setFormError('Enter your matricule number to use biometric sign-in.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await signInWithBiometrics(trimmedIdentifier);
+      setSignInPassword('');
+    } catch (error) {
+      setFormError(
+        errorMessage(
+          error,
+          'Biometric sign-in failed. Use your password or try again.',
+        ),
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleRegister = async () => {
     setFormError('');
     setStatusMessage('');
@@ -214,6 +247,16 @@ export default function OnboardingScreen({
       setRegistrationPassword('');
       setBindingStudent(student);
       setFormError('');
+      try {
+        setEnrollmentSession(await loginStudent(cleanEmail, registrationPassword));
+      } catch (error) {
+        setFormError(
+          errorMessage(
+            error,
+            'Account created, but sign in failed. Sign in before registering this device.',
+          ),
+        );
+      }
     } catch (error) {
       setFormError(
         errorMessage(error, 'Account creation failed. Please try again.'),
@@ -223,16 +266,46 @@ export default function OnboardingScreen({
     }
   };
 
-  const completeSimulatedBinding = () => {
+  const returnToSignIn = () => {
     if (!bindingStudent) return;
     setIdentifier(bindingStudent.matricule_number);
+    setEnrollmentSession(null);
+    setRegistrationPassword('');
     setSignInPassword('');
     setMatriculePrefill(bindingStudent.matricule_number);
     setBindingStudent(null);
     changeTab('signIn');
     setStatusMessage(
-      `Account created. Device binding was simulated for this preview. Sign in with ${bindingStudent.matricule_number}.`,
+      `Account created. Device enrollment was not completed. Sign in with ${bindingStudent.matricule_number}.`,
     );
+  };
+
+  const handleDeviceRegistration = async () => {
+    if (!bindingStudent || !enrollmentSession) {
+      setFormError('Sign in before registering this device.');
+      return;
+    }
+
+    setFormError('');
+    setSubmitting(true);
+    try {
+      await registerDeviceForCurrentPlatform(
+        enrollmentSession.access_token,
+        enrollmentSession.student.matricule_number,
+      );
+      await signInWithSession(enrollmentSession);
+      setEnrollmentSession(null);
+      setBindingStudent(null);
+    } catch (error) {
+      setFormError(
+        errorMessage(
+          error,
+          'Device enrollment failed. Your account was created; retry enrollment or sign in.',
+        ),
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const selectedDepartment = departments.find(
@@ -262,13 +335,17 @@ export default function OnboardingScreen({
           {bindingStudent ? (
             <View style={styles.card}>
               <View style={styles.bindingBadge}>
-                <AppText style={styles.bindingBadgeText}>DEMO FLOW</AppText>
+                <AppText style={styles.bindingBadgeText}>
+                  {Platform.OS === 'android'
+                    ? 'ANDROID DEVICE ENROLLMENT'
+                    : 'IOS DEVICE ENROLLMENT'}
+                </AppText>
               </View>
               <AppText style={styles.cardTitle}>Device binding</AppText>
               <AppText style={styles.bodyText}>
-                Your account is ready. This screen is a simulation only; it does
-                not use biometrics, create a device key, or register a device
-                with the server.
+                {Platform.OS === 'android'
+                  ? 'Your account is ready. Register this device with a secure signing key. Confirm your fingerprint or other supported strong biometric when prompted; the server verifies proof that this key belongs to your account.'
+                  : 'Your account is ready. Register this device with a Secure Enclave signing key. Confirm your biometric when prompted; the server verifies proof that this key belongs to your account.'}
               </AppText>
               <View style={styles.profileSummary}>
                 <AppText style={styles.matricule}>
@@ -279,20 +356,58 @@ export default function OnboardingScreen({
                   {bindingStudent.level}
                 </AppText>
               </View>
+              {formError ? (
+                <View style={styles.warningNotice}>
+                  <AppText style={styles.noticeText}>{formError}</AppText>
+                </View>
+              ) : null}
               <View style={styles.notice}>
                 <AppText style={styles.noticeText}>
-                  Demo only — no biometric information or device credentials are
-                  collected.
+                  Enrollment requires an internet connection and an enrolled
+                  biometric. Device PIN, passcode, pattern, and password are
+                  not accepted as biometric substitutes.
                 </AppText>
               </View>
+              {Platform.OS !== 'android' && Platform.OS !== 'ios' ? (
+                <View style={styles.warningNotice}>
+                  <AppText style={styles.noticeText}>
+                    Device enrollment is available only on Android and iOS.
+                  </AppText>
+                </View>
+              ) : null}
               <PrimaryButton
-                label="Simulate device binding"
-                onPress={completeSimulatedBinding}
-                testID="simulate-device-binding"
+                disabled={
+                  isSubmitting ||
+                  (Platform.OS !== 'android' && Platform.OS !== 'ios') ||
+                  !enrollmentSession
+                }
+                label={
+                  isSubmitting
+                    ? 'Registering device…'
+                    : Platform.OS === 'android' || Platform.OS === 'ios'
+                      ? enrollmentSession
+                        ? 'Register this device'
+                        : 'Sign in required'
+                      : 'Device not supported'
+                }
+                onPress={() => handleDeviceRegistration()}
+                testID="register-device"
               />
+              <Pressable
+                accessibilityRole="button"
+                disabled={isSubmitting}
+                onPress={returnToSignIn}
+                style={styles.bindingBackButton}
+                testID="return-to-sign-in"
+              >
+                <AppText style={styles.bindingBackButtonText}>
+                  Return to sign in
+                </AppText>
+              </Pressable>
               <AppText style={styles.bindingFootnote}>
-                Continuing will return you to Sign In with your new matricule
-                filled in.
+                Enrollment completes only after the server verifies the
+                challenge-bound key proof and records this device. The server
+                does not independently attest the phone hardware.
               </AppText>
             </View>
           ) : (
@@ -387,6 +502,28 @@ export default function OnboardingScreen({
                       onPress={() => handleSignIn()}
                       testID="student-sign-in-submit"
                     />
+                    <Pressable
+                      accessibilityLabel="Sign in with biometrics"
+                      accessibilityRole="button"
+                      disabled={isSubmitting || !identifier.trim()}
+                      onPress={() => handleBiometricSignIn()}
+                      style={[
+                        styles.biometricSignInButton,
+                        (isSubmitting || !identifier.trim()) &&
+                          styles.buttonDisabled,
+                      ]}
+                      testID="student-biometric-sign-in"
+                    >
+                      <AppText style={styles.biometricSignInButtonText}>
+                        {isSubmitting
+                          ? 'Authenticating…'
+                          : 'Sign in with biometrics'}
+                      </AppText>
+                    </Pressable>
+                    <AppText style={styles.biometricSignInHelper}>
+                      Use the matricule number and device enrolled to your
+                      account. Password sign-in remains available.
+                    </AppText>
                   </View>
                 ) : (
                   <View>
@@ -780,6 +917,30 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     textAlign: 'center',
   },
+  biometricSignInButton: {
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface,
+    borderColor: colors.primary,
+    borderWidth: 1,
+    borderRadius: 4,
+    paddingHorizontal: 16,
+    marginTop: 8,
+  },
+  biometricSignInButtonText: {
+    color: colors.primary,
+    fontSize: 15,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  biometricSignInHelper: {
+    color: colors.secondary,
+    fontSize: 12,
+    lineHeight: 17,
+    textAlign: 'center',
+    marginTop: 7,
+  },
   buttonDisabled: {
     opacity: 0.55,
   },
@@ -887,6 +1048,16 @@ const styles = StyleSheet.create({
     color: colors.secondary,
     fontSize: 14,
     marginTop: 5,
+  },
+  bindingBackButton: {
+    alignItems: 'center',
+    paddingVertical: 12,
+    marginTop: 4,
+  },
+  bindingBackButtonText: {
+    color: colors.primary,
+    fontSize: 14,
+    fontWeight: '600',
   },
   bindingFootnote: {
     color: colors.secondary,

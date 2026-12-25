@@ -68,6 +68,8 @@ export function createApp() {
   app.use(express.json({ limit: '1mb' }));
   app.post('/api/auth/student/register', rateLimiters.auth);
   app.post('/api/auth/student/login', rateLimiters.auth);
+  app.post('/api/auth/student/biometric/challenge', rateLimiters.auth);
+  app.post('/api/auth/student/biometric/login', rateLimiters.auth);
   app.post('/api/auth/login', rateLimiters.auth);
   app.post('/api/biometric/devices/challenge', rateLimiters.auth);
   app.post('/api/biometric/devices', rateLimiters.auth);
@@ -89,7 +91,7 @@ export function createApp() {
   app.use(
     (
       error: unknown,
-      _request: express.Request,
+      request: express.Request,
       response: express.Response,
       _next: express.NextFunction,
     ) => {
@@ -115,9 +117,26 @@ export function createApp() {
           ? error.status
           : 500;
       const status = errorStatus >= 400 && errorStatus < 500 ? errorStatus : 500;
+      const route = request.route
+        ? `${request.baseUrl}${String(request.route.path)}`
+        : undefined;
+      const errorCode =
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        typeof error.code === 'string'
+          ? error.code
+          : undefined;
       console.error('Unhandled API request error', {
         type: error instanceof Error ? error.name : 'UnknownError',
         status,
+        ...(process.env.NODE_ENV === 'production' || !route
+          ? {}
+          : {
+              method: request.method,
+              route,
+              ...(errorCode ? { errorCode } : {}),
+            }),
       });
       response.status(status).json({
         error: {

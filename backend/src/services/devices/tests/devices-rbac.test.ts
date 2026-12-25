@@ -22,6 +22,24 @@ afterEach(() => {
 });
 
 describe('device role requirements', () => {
+  it.each(['LECTURER', 'ADMIN'] as const)(
+    'does not allow %s to list enrolled devices',
+    async (role) => {
+      const token = createStaffAccessToken({
+        staff_id: '20',
+        role,
+      }).token;
+
+      const response = await request(app)
+        .get('/api/biometric/devices')
+        .set('authorization', `Bearer ${token}`);
+
+      expect(response.status).toBe(403);
+      expect(response.body.error.code).toBe('INSUFFICIENT_ROLE');
+      expect(queryMock).not.toHaveBeenCalled();
+    },
+  );
+
   it('does not allow lecturer revocation', async () => {
     const token = createStaffAccessToken({
       staff_id: '20',
@@ -54,7 +72,7 @@ describe('device role requirements', () => {
 
       expect(response.status).toBe(404);
       expect(response.body.error.code).toBe('DEVICE_NOT_FOUND');
-      expect(queryMock).toHaveBeenCalledTimes(2);
+      expect(queryMock).toHaveBeenCalledOnce();
     },
   );
 });

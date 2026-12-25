@@ -12,3 +12,4 @@ attendanceRoutes.post(
 );
 attendanceRoutes.patch('/attendance/:id/review', handleAttendanceRequest);
 attendanceRoutes.post('/attendance/manual-exception', handleAttendanceRequest);
+attendanceRoutes.get('/attendance/history', handleAttendanceRequest);

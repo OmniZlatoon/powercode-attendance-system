@@ -20,6 +20,10 @@ export interface StudentProfile {
   level: 200 | 300 | 400 | 600;
 }
 
+export interface StudentAdminSummary extends StudentProfile {
+  created_at: Date;
+}
+
 export interface StudentLoginAccount extends StudentProfile {
   password: string;
 }
@@ -195,6 +199,176 @@ export async function findStudentProfile(
     [matriculeNumber],
   );
   return result.rows[0] ?? null;
+}
+
+export async function listStudentAccounts(
+  limit: number,
+  offset: number,
+): Promise<{ items: StudentAdminSummary[]; has_more: boolean }> {
+  const result = await pool.query<StudentAdminSummary>(
+    `SELECT student.matricule_number, student.fullname, student.email,
+            student.department_id::text AS department_id,
+            department.dept_name AS department_name, student.level,
+            student.created_at
+       FROM identity.students AS student
+       JOIN academic.departments AS department
+         ON department.dept_id = student.department_id
+      ORDER BY student.created_at DESC, student.matricule_number ASC
+      LIMIT $1 OFFSET $2`,
+    [limit + 1, offset],
+  );
+  return {
+    items: result.rows.slice(0, limit),
+    has_more: result.rows.length > limit,
+  };
+}
+
+export async function findStudentAdminSummary(
+  matriculeNumber: string,
+): Promise<StudentAdminSummary | null> {
+  const result = await pool.query<StudentAdminSummary>(
+    `SELECT student.matricule_number, student.fullname, student.email,
+            student.department_id::text AS department_id,
+            department.dept_name AS department_name, student.level,
+            student.created_at
+       FROM identity.students AS student
+       JOIN academic.departments AS department
+         ON department.dept_id = student.department_id
+      WHERE student.matricule_number = $1
+      LIMIT 1`,
+    [matriculeNumber],
+  );
+  return result.rows[0] ?? null;
+}
+
+export interface StudentDeletionSummary {
+  matricule_number: string;
+  deleted: true;
+  deleted_records: {
+    devices: number;
+    enrollment_challenges: number;
+    biometric_login_challenges: number;
+    attendance_challenges: number;
+    attendance_records: number;
+  };
+}
+
+export async function deleteStudentAccount(
+  matriculeNumber: string,
+  deletedByStaffId: string,
+): Promise<StudentDeletionSummary | null> {
+  const client = await pool.connect();
+  let transactionOpen = false;
+  let releaseError: Error | undefined;
+
+  try {
+    await client.query('BEGIN');
+    transactionOpen = true;
+
+    const student = await client.query<{ matricule_number: string }>(
+      `SELECT matricule_number
+         FROM identity.students
+        WHERE matricule_number = $1
+        FOR UPDATE`,
+      [matriculeNumber],
+    );
+    if (student.rows.length !== 1) {
+      await client.query('ROLLBACK');
+      transactionOpen = false;
+      return null;
+    }
+
+    const deviceIds = await client.query<{ id: string }>(
+      `SELECT id::text AS id
+         FROM devices.biometric_devices
+        WHERE matricule_number = $1
+        ORDER BY id`,
+      [matriculeNumber],
+    );
+    const attendanceRecords = await client.query(
+      'DELETE FROM attendance.attendance_records WHERE matricule_number = $1',
+      [matriculeNumber],
+    );
+    const attendanceChallenges = await client.query(
+      'DELETE FROM attendance.authentication_challenges WHERE matricule_number = $1',
+      [matriculeNumber],
+    );
+    const enrollmentChallenges = await client.query(
+      'DELETE FROM devices.device_enrollment_challenges WHERE matricule_number = $1',
+      [matriculeNumber],
+    );
+    const biometricLoginChallenges = await client.query(
+      `DELETE FROM devices.student_biometric_login_challenges
+        WHERE device_id IN (
+          SELECT id FROM devices.biometric_devices WHERE matricule_number = $1
+        )`,
+      [matriculeNumber],
+    );
+    const devices = await client.query(
+      'DELETE FROM devices.biometric_devices WHERE matricule_number = $1',
+      [matriculeNumber],
+    );
+    const deletedStudent = await client.query(
+      `DELETE FROM identity.students
+        WHERE matricule_number = $1
+        RETURNING matricule_number`,
+      [matriculeNumber],
+    );
+    if (deletedStudent.rows.length !== 1) {
+      throw new Error('Student account disappeared during deletion.');
+    }
+
+    const deletedRecords = {
+      devices: devices.rowCount ?? 0,
+      enrollment_challenges: enrollmentChallenges.rowCount ?? 0,
+      biometric_login_challenges: biometricLoginChallenges.rowCount ?? 0,
+      attendance_challenges: attendanceChallenges.rowCount ?? 0,
+      attendance_records: attendanceRecords.rowCount ?? 0,
+    };
+    await client.query(
+      `INSERT INTO audit.security_audit_logs
+         (actor_id, actor_type, event_type, outcome, reason_code, metadata_json)
+       VALUES ($1, 'STAFF', 'STUDENT_ACCOUNT_DELETED', 'SUCCESS',
+               'SUPER_ADMIN_REQUESTED',
+               jsonb_build_object(
+                 'student_matricule_number', $2::text,
+                 'deleted_device_ids', $3::jsonb,
+                 'deleted_records', $4::jsonb
+               ))`,
+      [
+        deletedByStaffId,
+        matriculeNumber,
+        JSON.stringify(deviceIds.rows.map(({ id }) => id)),
+        JSON.stringify(deletedRecords),
+      ],
+    );
+
+    await client.query('COMMIT');
+    transactionOpen = false;
+    return {
+      matricule_number: matriculeNumber,
+      deleted: true,
+      deleted_records: deletedRecords,
+    };
+  } catch (error) {
+    if (transactionOpen) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        releaseError =
+          rollbackError instanceof Error
+            ? rollbackError
+            : new Error('Student account deletion rollback failed.');
+        throw new AggregateError(
+          [error, rollbackError],
+          'Student account deletion failed and the transaction could not be rolled back.',
+        );
+      }
+    }
+    throw error;
+  } finally {
+    client.release(releaseError);
+  }
 }
 
 export async function createStaffAccount(input: {

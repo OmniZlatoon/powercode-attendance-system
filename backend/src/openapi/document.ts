@@ -1,8 +1,17 @@
 import { academicOpenApiPaths } from '../services/academic/academic.openapi';
-import { attendanceOpenApiPaths } from '../services/attendance/attendance.openapi';
-import { auditOpenApiPaths } from '../services/audit/audit.openapi';
+import {
+  attendanceOpenApiPaths,
+  attendanceOpenApiSchemas,
+} from '../services/attendance/attendance.openapi';
+import {
+  auditOpenApiPaths,
+  auditOpenApiSchemas,
+} from '../services/audit/audit.openapi';
 import { devicesOpenApiPaths } from '../services/devices/devices.openapi';
-import { identityOpenApiPaths } from '../services/identity/identity.openapi';
+import {
+  identityOpenApiPaths,
+  identityOpenApiSchemas,
+} from '../services/identity/identity.openapi';
 import { sessionsOpenApiPaths } from '../services/sessions/sessions.openapi';
 
 export const openApiDocument = {
@@ -63,6 +72,9 @@ export const openApiDocument = {
       },
     },
     schemas: {
+      ...attendanceOpenApiSchemas,
+      ...auditOpenApiSchemas,
+      ...identityOpenApiSchemas,
       StudentProfile: {
         type: 'object',
         required: [

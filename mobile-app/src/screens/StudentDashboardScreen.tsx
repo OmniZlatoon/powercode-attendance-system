@@ -1,5 +1,12 @@
-import { useRef, useState, type ElementRef } from 'react';
 import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ElementRef,
+} from 'react';
+import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -14,7 +21,15 @@ import {
   type MaterialIconsIconName,
 } from '@react-native-vector-icons/material-icons/static';
 import Text from '../components/AppText';
-import type { StudentProfile } from '../services/api';
+import {
+  activateRegisteredDeviceKey,
+} from '../native/biometricAttendance';
+import {
+  getMyBiometricDevice,
+  type BiometricDevice,
+  type StudentProfile,
+} from '../services/api';
+import { registerDeviceForCurrentPlatform } from '../services/device-enrollment';
 import { useAuthStore } from '../state/authStore';
 import { colors } from '../theme';
 
@@ -59,6 +74,7 @@ export default function StudentDashboardScreen() {
   const [signOutError, setSignOutError] = useState('');
   const pagerRef = useRef<ElementRef<typeof ScrollView>>(null);
   const student = useAuthStore(state => state.student);
+  const accessToken = useAuthStore(state => state.accessToken);
   const signOut = useAuthStore(state => state.signOut);
 
   const selectTab = (nextTab: DashboardTab) => {
@@ -153,6 +169,7 @@ export default function StudentDashboardScreen() {
               style={[styles.pagerPage, { width: pagerWidth || undefined }]}
             >
               <DashboardPage
+                accessToken={accessToken}
                 signOutError={signOutError}
                 student={student}
                 tab={pageTab}
@@ -190,10 +207,12 @@ export default function StudentDashboardScreen() {
 }
 
 function DashboardPage({
+  accessToken,
   signOutError,
   student,
   tab,
 }: {
+  accessToken: string | null;
   signOutError: string;
   student: StudentProfile | null;
   tab: DashboardTab;
@@ -239,9 +258,163 @@ function DashboardPage({
       ) : null}
 
       {tab === 'scan' ? <ScanPreview /> : null}
+      {tab === 'scan' ? (
+        <DeviceEnrollmentPanel accessToken={accessToken} student={student} />
+      ) : null}
       {tab === 'queue' ? <QueuePreview /> : null}
       {tab === 'history' ? <HistoryPreview /> : null}
     </ScrollView>
+  );
+}
+
+function DeviceEnrollmentPanel({
+  accessToken,
+  student,
+}: {
+  accessToken: string | null;
+  student: StudentProfile | null;
+}) {
+  const [device, setDevice] = useState<BiometricDevice | null>(null);
+  const [isLoading, setLoading] = useState(true);
+  const [isSubmitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [statusError, setStatusError] = useState('');
+  const [keyRepairError, setKeyRepairError] = useState('');
+
+  const loadDevice = useCallback(async () => {
+    if (!accessToken) {
+      setStatusError('Sign in again to check device enrollment.');
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setStatusError('');
+    setKeyRepairError('');
+    try {
+      const registeredDevice = await getMyBiometricDevice(accessToken);
+      setDevice(registeredDevice);
+      if (
+        registeredDevice?.platform === 'ANDROID' &&
+        Platform.OS === 'android' &&
+        student
+      ) {
+        try {
+          await activateRegisteredDeviceKey(
+            student.matricule_number,
+            registeredDevice.key_id,
+          );
+        } catch {
+          setKeyRepairError(
+            'The server has an active biometric device for this account, but this phone could not find its matching secure key. Contact your administrator to verify device recovery or re-enrollment.',
+          );
+        }
+      }
+    } catch (error) {
+      setStatusError(
+        error instanceof Error
+          ? error.message
+          : 'Device enrollment status could not be loaded.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [accessToken, student]);
+
+  useEffect(() => {
+    void loadDevice();
+  }, [loadDevice]);
+
+  const handleEnrollment = async () => {
+    if (!accessToken || !student) {
+      setErrorMessage('Sign in again before registering this device.');
+      return;
+    }
+    if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
+      setErrorMessage('Device enrollment is available only on Android and iOS.');
+      return;
+    }
+    setErrorMessage('');
+    setSubmitting(true);
+    try {
+      await registerDeviceForCurrentPlatform(
+        accessToken,
+        student.matricule_number,
+      );
+      const registeredDevice = await getMyBiometricDevice(accessToken);
+      if (!registeredDevice) {
+        throw new Error(
+          'The server did not confirm the new device registration. Retry or contact support.',
+        );
+      }
+      setDevice(registeredDevice);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Device enrollment failed. Try again.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <View style={styles.deviceEnrollmentCard}>
+      <Text style={styles.infoTitle}>Biometric device</Text>
+      {isLoading ? (
+        <Text style={styles.infoBody}>Checking registered device…</Text>
+      ) : statusError ? (
+        <>
+          <Text accessibilityLiveRegion="polite" style={styles.errorText}>
+            {statusError}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => void loadDevice()}
+            style={styles.deviceEnrollmentButton}
+            testID="retry-device-status"
+          >
+            <Text style={styles.deviceEnrollmentButtonText}>Retry check</Text>
+          </Pressable>
+        </>
+      ) : device ? (
+        <Text style={styles.infoBody}>
+          A biometric signing key is registered for this account.
+        </Text>
+      ) : (
+        <>
+          <Text style={styles.infoBody}>
+            Register this phone to sign attendance with a fresh biometric
+            confirmation. Device PIN, passcode, pattern, and password are not
+            substitutes.
+          </Text>
+          {errorMessage ? (
+            <Text accessibilityLiveRegion="polite" style={styles.errorText}>
+              {errorMessage}
+            </Text>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            disabled={isSubmitting}
+            onPress={() => void handleEnrollment()}
+            style={[
+              styles.deviceEnrollmentButton,
+              isSubmitting && styles.deviceEnrollmentButtonDisabled,
+            ]}
+            testID="register-existing-device"
+          >
+            <Text style={styles.deviceEnrollmentButtonText}>
+              {isSubmitting ? 'Registering device…' : 'Register this device'}
+            </Text>
+          </Pressable>
+        </>
+      )}
+      {keyRepairError ? (
+        <Text accessibilityLiveRegion="polite" style={styles.errorText}>
+          {keyRepairError}
+        </Text>
+      ) : null}
+    </View>
   );
 }
 
@@ -606,6 +779,30 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 19,
     marginTop: 6,
+  },
+  deviceEnrollmentCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 16,
+    marginTop: 14,
+  },
+  deviceEnrollmentButton: {
+    minHeight: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primaryText,
+    borderRadius: 13,
+    marginTop: 13,
+  },
+  deviceEnrollmentButtonDisabled: {
+    opacity: 0.6,
+  },
+  deviceEnrollmentButtonText: {
+    color: colors.surface,
+    fontSize: 14,
+    fontWeight: '600',
   },
   warningBanner: {
     backgroundColor: colors.warningSoft,

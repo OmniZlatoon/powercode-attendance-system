@@ -1,10 +1,13 @@
 import {
   API_BASE_URL,
   createDeviceEnrollmentChallenge,
+  createStudentBiometricLoginChallenge,
   getQrSigningPublicKeys,
   getDepartments,
+  getMyBiometricDevice,
   getStudentProfile,
   loginStudent,
+  loginStudentWithBiometrics,
   registerBiometricDevice,
   registerStudent,
   resolveApiBaseUrl,
@@ -92,6 +95,24 @@ describe('student API client', () => {
     });
   });
 
+  it('includes safe response metadata when the server returns non-JSON', async () => {
+    const invalidResponse = Object.assign(response(502, null), {
+      headers: { get: () => 'text/html; charset=utf-8' },
+      json: async () => {
+        throw new SyntaxError('Unexpected token');
+      },
+    });
+    fetchMock.mockResolvedValue(invalidResponse);
+
+    await expect(getStudentProfile('signed-token')).rejects.toMatchObject({
+      status: 502,
+      code: 'INVALID_RESPONSE',
+      message: expect.stringContaining(
+        '/auth/student/me (HTTP 502, text/html; charset=utf-8)',
+      ),
+    });
+  });
+
   it('posts registration without allowing the server response to contain a password', async () => {
     fetchMock.mockResolvedValue(response(201, { student }));
 
@@ -160,6 +181,60 @@ describe('student API client', () => {
     });
   });
 
+  it('creates an unauthenticated student biometric login challenge', async () => {
+    fetchMock.mockResolvedValue(
+      response(201, {
+        challenge_id: 'c3c6b96f-1969-4dfb-90cc-dedbe185ff56',
+        challenge: 'A'.repeat(43),
+        expires_at: '2026-01-01T00:05:00.000Z',
+      }),
+    );
+
+    await expect(
+      createStudentBiometricLoginChallenge(student.matricule_number),
+    ).resolves.toEqual({
+      challenge_id: 'c3c6b96f-1969-4dfb-90cc-dedbe185ff56',
+      challenge: 'A'.repeat(43),
+      expires_at: '2026-01-01T00:05:00.000Z',
+    });
+
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/auth/student/biometric/challenge');
+    expect(options?.method).toBe('POST');
+    expect(options?.headers).not.toHaveProperty('Authorization');
+    expect(JSON.parse(String(options?.body))).toEqual({
+      matricule_number: student.matricule_number,
+    });
+  });
+
+  it('submits the biometric proof and validates the issued session', async () => {
+    fetchMock.mockResolvedValue(
+      response(200, {
+        access_token: 'biometric-token',
+        token_type: 'Bearer',
+        expires_in: 900,
+        student,
+      }),
+    );
+    const input = {
+      matricule_number: student.matricule_number,
+      challenge_id: 'c3c6b96f-1969-4dfb-90cc-dedbe185ff56',
+      challenge: 'A'.repeat(43),
+      proof_signature: 'A'.repeat(96),
+    };
+
+    await expect(loginStudentWithBiometrics(input)).resolves.toMatchObject({
+      access_token: 'biometric-token',
+      token_type: 'Bearer',
+      student,
+    });
+
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/auth/student/biometric/login');
+    expect(options?.method).toBe('POST');
+    expect(JSON.parse(String(options?.body))).toEqual(input);
+  });
+
   it('rejects profile responses that contain a password hash', async () => {
     fetchMock.mockResolvedValue(
       response(200, { student: { ...student, password: 'not-for-clients' } }),
@@ -219,12 +294,43 @@ describe('student API client', () => {
     });
   });
 
-  it('submits only public key and attestation data, and preserves fail-closed server errors', async () => {
+  it('gets the caller-scoped active device without exposing attestation fields', async () => {
     fetchMock.mockResolvedValue(
-      response(503, {
+      response(200, {
+        device: {
+          id: '31',
+          platform: 'ANDROID',
+          key_id: 'a'.repeat(64),
+          status: 'ACTIVE',
+        },
+      }),
+    );
+
+    await expect(getMyBiometricDevice('student-token')).resolves.toEqual({
+      id: '31',
+      platform: 'ANDROID',
+      key_id: 'a'.repeat(64),
+      status: 'ACTIVE',
+    });
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/biometric/devices/me');
+    expect(options?.headers).toMatchObject({
+      Authorization: 'Bearer student-token',
+    });
+  });
+
+  it('returns null when the caller has no active device', async () => {
+    fetchMock.mockResolvedValue(response(200, { device: null }));
+
+    await expect(getMyBiometricDevice('student-token')).resolves.toBeNull();
+  });
+
+  it('submits the public key and challenge proof without attestation material', async () => {
+    fetchMock.mockResolvedValue(
+      response(422, {
         error: {
-          code: 'DEVICE_ATTESTATION_UNAVAILABLE',
-          message: 'Device enrollment is unavailable until platform attestation verification is configured.',
+          code: 'DEVICE_PROOF_INVALID',
+          message: 'The enrollment proof could not be verified.',
         },
       }),
     );
@@ -237,11 +343,11 @@ describe('student API client', () => {
         key_id: 'a'.repeat(64),
         public_key_format: 'SPKI_DER_BASE64',
         public_key: 'QUJD',
-        attestation_object: 'YWJj',
+        proof_signature: 'A'.repeat(96),
       }),
     ).rejects.toMatchObject({
-      status: 503,
-      code: 'DEVICE_ATTESTATION_UNAVAILABLE',
+      status: 422,
+      code: 'DEVICE_PROOF_INVALID',
     });
 
     const [url, options] = fetchMock.mock.calls[0];
@@ -249,7 +355,10 @@ describe('student API client', () => {
     expect(options?.headers).toMatchObject({
       Authorization: 'Bearer student-token',
     });
-    expect(JSON.parse(String(options?.body))).not.toHaveProperty('private_key');
+    const requestBody = JSON.parse(String(options?.body));
+    expect(requestBody).toHaveProperty('proof_signature');
+    expect(requestBody).not.toHaveProperty('attestation_object');
+    expect(requestBody).not.toHaveProperty('private_key');
   });
 
   it('accepts only public Ed25519 verification keys', async () => {

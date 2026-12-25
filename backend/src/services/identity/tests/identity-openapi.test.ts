@@ -42,13 +42,71 @@ describe('identity OpenAPI contract', () => {
     );
   });
 
+  it('documents the biometric challenge and proof-based sign-in contract', async () => {
+    const response = await request(app).get('/api/openapi.json');
+
+    expect(
+      response.body.paths['/auth/student/biometric/challenge'].post,
+    ).toMatchObject({
+      operationId: 'createStudentBiometricLoginChallenge',
+      'x-required-access': 'PUBLIC',
+      'x-implementation-status': 'implemented',
+    });
+    expect(
+      response.body.paths['/auth/student/biometric/login'].post,
+    ).toMatchObject({
+      operationId: 'loginStudentWithBiometrics',
+      'x-required-access': 'PUBLIC',
+      'x-implementation-status': 'implemented',
+    });
+    expect(
+      response.body.paths['/auth/student/biometric/login'].post.description,
+    ).toContain('server verifies key possession');
+  });
+
   it('documents staff listing and role updates', async () => {
     const response = await request(app).get('/api/openapi.json');
 
     expect(response.body.paths['/staff'].get['x-required-access']).toBe('SUPER_ADMIN');
+    expect(response.body.paths['/staff'].get['x-contract-status']).toBe('approved');
     expect(response.body.paths['/staff/{staff_id}/role'].patch['x-required-access']).toBe(
       'SUPER_ADMIN',
     );
+    expect(
+      response.body.paths['/staff/{staff_id}/role'].patch.requestBody.content[
+        'application/json'
+      ].schema,
+    ).toEqual({ $ref: '#/components/schemas/StaffRoleUpdateRequest' });
+    expect(response.body.paths['/staff'].get.responses).toHaveProperty('501');
+    expect(response.body.components.schemas.StaffSummary.properties).not.toHaveProperty(
+      'password',
+    );
+  });
+
+  it('documents SUPER_ADMIN student listing, lookup, and deletion', async () => {
+    const response = await request(app).get('/api/openapi.json');
+
+    expect(response.body.paths['/students'].get).toMatchObject({
+      operationId: 'listStudents',
+      'x-required-access': 'SUPER_ADMIN',
+      'x-implementation-status': 'implemented',
+    });
+    expect(response.body.paths['/students/{matricule_number}'].get).toMatchObject({
+      operationId: 'getStudent',
+      'x-required-access': 'SUPER_ADMIN',
+      'x-implementation-status': 'implemented',
+    });
+    expect(response.body.paths['/students/{matricule_number}'].delete).toMatchObject({
+      operationId: 'deleteStudent',
+      'x-required-access': 'SUPER_ADMIN',
+      'x-implementation-status': 'implemented',
+    });
+    expect(
+      response.body.paths['/students/{matricule_number}'].delete.description,
+    ).toContain('attendance records. Immutable audit events are preserved.');
+    expect(
+      response.body.components.schemas.StudentAdminSummary.properties,
+    ).not.toHaveProperty('password');
   });
 
   it('does not document a deprecated staff login route', async () => {

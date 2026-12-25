@@ -19,6 +19,7 @@ describe('audit OpenAPI contract', () => {
       tags: ['Audit'],
       'x-required-access': 'ADMIN_OR_SUPER_ADMIN',
       'x-implementation-status': 'planned',
+      'x-contract-status': 'approved',
     });
   });
 
@@ -36,5 +37,11 @@ describe('audit OpenAPI contract', () => {
     expect(operation.responses).toHaveProperty('401');
     expect(operation.responses).toHaveProperty('403');
     expect(operation.responses).toHaveProperty('501');
+    expect(operation.responses['200'].content['application/json'].schema).toEqual({
+      $ref: '#/components/schemas/AuditEventPage',
+    });
+    expect(response.body.components.schemas.AuditEvent.properties).not.toHaveProperty(
+      'metadata_json',
+    );
   });
 });

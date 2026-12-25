@@ -25,11 +25,14 @@ describe('attendance API routes', () => {
     ['post', '/api/attendance/verify'],
     ['patch', '/api/attendance/123/review'],
     ['post', '/api/attendance/manual-exception'],
+    ['get', '/api/attendance/history'],
   ] as const)('%s %s returns an explicit 501 response', async (method, path) => {
     const response =
       method === 'post'
         ? await request(app).post(path).send({})
-        : await request(app).patch(path).send({});
+        : method === 'patch'
+          ? await request(app).patch(path).send({})
+          : await request(app).get(path);
 
     expect(response.status).toBe(501);
     expect(response.body.error.code).toBe('NOT_IMPLEMENTED');
@@ -40,6 +43,7 @@ describe('attendance API routes', () => {
     await request(app).post('/api/attendance/verify').send({});
     await request(app).patch('/api/attendance/123/review').send({});
     await request(app).post('/api/attendance/manual-exception').send({});
+    await request(app).get('/api/attendance/history');
 
     expect(queryMock).not.toHaveBeenCalled();
   });

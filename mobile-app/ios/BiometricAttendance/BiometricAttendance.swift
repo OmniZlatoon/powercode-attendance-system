@@ -60,31 +60,67 @@ class BiometricAttendance: NSObject {
 
   @objc
   func registerDevice(
-    _ resolve: RCTPromiseResolveBlock,
+    _ challengeId: String,
+    challenge: String,
+    resolve resolve: RCTPromiseResolveBlock,
     rejecter reject: RCTPromiseRejectBlock
   ) {
-    Self.registrationLock.lock()
-    defer { Self.registrationLock.unlock() }
+    let context = LAContext()
+    let reason = "Confirm your biometric to register this device."
+    var evaluationError: NSError?
+    guard context.canEvaluatePolicy(
+      .deviceOwnerAuthenticationWithBiometrics,
+      error: &evaluationError
+    ) else {
+      let error = evaluationError ?? NSError(
+        domain: "BiometricAttendance",
+        code: LAError.biometryNotAvailable.rawValue
+      )
+      reject(
+        Self.biometricErrorCode(error),
+        "An enrolled biometric is required to register this device.",
+        error
+      )
+      return
+    }
 
-    do {
-      let context = LAContext()
-      var evaluationError: NSError?
-      guard context.canEvaluatePolicy(
-        .deviceOwnerAuthenticationWithBiometrics,
-        error: &evaluationError
-      ) else {
-        let error = evaluationError ?? NSError(
-          domain: "BiometricAttendance",
-          code: LAError.biometryNotAvailable.rawValue
+    context.evaluatePolicy(
+      .deviceOwnerAuthenticationWithBiometrics,
+      localizedReason: reason
+    ) { success, authenticationError in
+      guard success else {
+        let error = authenticationError as NSError?
+        reject(
+          error.map(Self.biometricErrorCode) ?? "BIOMETRIC_OPERATION_FAILED",
+          "Biometric authorization was not completed.",
+          error
         )
-        throw Self.nativeError(
-          code: Self.biometricErrorCode(error),
-          message: "An enrolled biometric is required to register this device.",
-          underlying: error
-        )
+        return
       }
 
-      if let privateKey = try Self.existingKey() {
+      Self.registrationLock.lock()
+      defer { Self.registrationLock.unlock() }
+      do {
+        let privateKey: SecKey
+        if let existing = try Self.existingKey(context: context) {
+          privateKey = existing
+        } else {
+          guard try Self.storedPublicKey() == nil else {
+            throw Self.nativeError(
+              code: "KEY_INVALIDATED",
+              message: "The existing Secure Enclave key is unavailable; verified re-enrolment is required."
+            )
+          }
+          _ = try Self.createKey()
+          guard let enrolledKey = try Self.existingKey(context: context) else {
+            throw Self.nativeError(
+              code: "KEY_GENERATION_FAILED",
+              message: "The new Secure Enclave key could not be reopened."
+            )
+          }
+          privateKey = enrolledKey
+        }
+
         let registration = try Self.registration(for: privateKey)
         if let storedPublicKey = try Self.storedPublicKey(),
            storedPublicKey != registration.publicKeyData {
@@ -94,29 +130,152 @@ class BiometricAttendance: NSObject {
           )
         }
         try Self.storePublicKeyIfNeeded(registration.publicKeyData)
-        resolve(registration.metadata)
-        return
-      }
-
-      guard try Self.storedPublicKey() == nil else {
-        throw Self.nativeError(
-          code: "KEY_INVALIDATED",
-          message: "The existing device key is unavailable; verified re-enrolment is required."
+        guard let keyId = registration.metadata["keyId"] else {
+          throw Self.nativeError(
+            code: "INVALID_KEY",
+            message: "The device key identifier is unavailable."
+          )
+        }
+        let transcript = Self.deviceEnrollmentTranscript(
+          challengeId: challengeId,
+          challenge: challenge,
+          keyId: keyId
+        )
+        var signingError: Unmanaged<CFError>?
+        guard let signature = SecKeyCreateSignature(
+          privateKey,
+          .ecdsaSignatureMessageX962SHA256,
+          transcript as CFData,
+          &signingError
+        ) as Data? else {
+          let error = signingError?.takeRetainedValue() as Error?
+          throw Self.nativeError(
+            code: "BIOMETRIC_OPERATION_FAILED",
+            message: "The enrollment proof could not be signed.",
+            underlying: error
+          )
+        }
+        var response = registration.metadata
+        response["proofSignature"] = signature.base64EncodedString()
+        resolve(response)
+      } catch let error as NSError {
+        reject(
+          error.userInfo["nativeCode"] as? String ?? "KEY_GENERATION_FAILED",
+          error.localizedDescription,
+          error
         )
       }
-
-      let registration = try Self.registration(for: Self.createKey())
-      try Self.storePublicKeyIfNeeded(registration.publicKeyData)
-      resolve(registration.metadata)
-    } catch let error as NSError {
-      reject(error.userInfo["nativeCode"] as? String ?? "KEY_GENERATION_FAILED",
-             error.localizedDescription,
-             error)
     }
   }
 
-  private static func existingKey() throws -> SecKey? {
-    let query: [String: Any] = [
+  @objc
+  func signAttendance(
+    _ message: String,
+    studentId: String,
+    resolve resolve: RCTPromiseResolveBlock,
+    rejecter reject: RCTPromiseRejectBlock
+  ) {
+    signWithBiometrics(
+      message,
+      reason: "Confirm your biometric to sign attendance.",
+      missingKeyCode: "KEY_INVALIDATED",
+      includeKeyId: false,
+      resolve: resolve,
+      reject: reject
+    )
+  }
+
+  @objc
+  func signBiometricLogin(
+    _ message: String,
+    studentId: String,
+    resolve resolve: RCTPromiseResolveBlock,
+    rejecter reject: RCTPromiseRejectBlock
+  ) {
+    signWithBiometrics(
+      message,
+      reason: "Confirm your biometric to sign in.",
+      missingKeyCode: "KEY_NOT_AVAILABLE",
+      includeKeyId: true,
+      resolve: resolve,
+      reject: reject
+    )
+  }
+
+  private func signWithBiometrics(
+    _ message: String,
+    reason: String,
+    missingKeyCode: String,
+    includeKeyId: Bool,
+    resolve: RCTPromiseResolveBlock,
+    reject: RCTPromiseRejectBlock
+  ) {
+    guard !message.isEmpty, message.lengthOfBytes(using: .utf8) <= 65_536 else {
+      reject("INVALID_SIGNING_PAYLOAD", "The biometric signing payload is invalid.", nil)
+      return
+    }
+    let context = LAContext()
+    context.evaluatePolicy(
+      .deviceOwnerAuthenticationWithBiometrics,
+      localizedReason: reason
+    ) { success, authenticationError in
+      guard success else {
+        let error = authenticationError as NSError?
+        reject(
+          error.map(Self.biometricErrorCode) ?? "BIOMETRIC_OPERATION_FAILED",
+          "Biometric authorization was not completed.",
+          error
+        )
+        return
+      }
+
+      Self.registrationLock.lock()
+      defer { Self.registrationLock.unlock() }
+      do {
+        guard let privateKey = try Self.existingKey(context: context) else {
+          throw Self.nativeError(
+            code: missingKeyCode,
+            message: "The active biometric signing key is unavailable."
+          )
+        }
+        var signingError: Unmanaged<CFError>?
+        guard let signature = SecKeyCreateSignature(
+          privateKey,
+          .ecdsaSignatureMessageX962SHA256,
+          Data(message.utf8) as CFData,
+          &signingError
+        ) as Data? else {
+          let error = signingError?.takeRetainedValue() as Error?
+          throw Self.nativeError(
+            code: "BIOMETRIC_OPERATION_FAILED",
+            message: "The attendance proof could not be signed.",
+            underlying: error
+          )
+        }
+        var result = ["signature": signature.base64EncodedString()]
+        if includeKeyId {
+          let registration = try Self.registration(for: privateKey)
+          guard let keyId = registration.metadata["keyId"] else {
+            throw Self.nativeError(
+              code: "INVALID_KEY",
+              message: "The device key identifier is unavailable."
+            )
+          }
+          result["keyId"] = keyId
+        }
+        resolve(result)
+      } catch let error as NSError {
+        reject(
+          error.userInfo["nativeCode"] as? String ?? "BIOMETRIC_OPERATION_FAILED",
+          error.localizedDescription,
+          error
+        )
+      }
+    }
+  }
+
+  private static func existingKey(context: LAContext? = nil) throws -> SecKey? {
+    var query: [String: Any] = [
       kSecClass as String: kSecClassKey,
       kSecAttrApplicationTag as String: keyTag,
       kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
@@ -124,6 +283,9 @@ class BiometricAttendance: NSObject {
       kSecReturnRef as String: true,
       kSecMatchLimit as String: kSecMatchLimitOne,
     ]
+    if let context {
+      query[kSecUseAuthenticationContext as String] = context
+    }
 
     var item: CFTypeRef?
     let status = SecItemCopyMatching(query as CFDictionary, &item)
@@ -228,10 +390,24 @@ class BiometricAttendance: NSObject {
         "keyId": keyId,
         "publicKey": subjectPublicKeyInfo.base64EncodedString(),
         "publicKeyFormat": "SPKI_DER_BASE64",
-        "securityLevel": "SECURE_ENCLAVE",
       ],
       publicKeyData: subjectPublicKeyInfo
     )
+  }
+
+  private static func deviceEnrollmentTranscript(
+    challengeId: String,
+    challenge: String,
+    keyId: String
+  ) -> Data {
+    let transcript = [
+      "powercode-attendance:device-enrollment:v1",
+      challengeId.lowercased(),
+      challenge,
+      keyId,
+    ]
+    .joined(separator: "\n")
+    return Data(transcript.utf8)
   }
 
   private static func storedPublicKey() throws -> Data? {

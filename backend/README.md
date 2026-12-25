@@ -60,15 +60,15 @@ registration/login/profile retrieval, staff authentication
 lecturer session creation (`POST /api/sessions`) are implemented. P3-02 also
 implements student enrollment-challenge issuance, administrator device
 revocation, lecturer QR-token issuance, session closure, and public QR
-verification-key discovery. Device registration verifies Android hardware key
-attestation or Apple App Attest evidence, binds it to the one-time student
-challenge and submitted P-256 key, consumes the challenge and persists the
-device plus audit event in one transaction. It fails closed with HTTP 503
-until platform trust and app-identity configuration is complete; client-claimed
-security levels do not activate devices. Session creation requires an active
-lecturer assigned to the requested course, validates the lecture-hall
-coordinates and 30–50 m radius, and restricts the configured session subnet to
-the approved campus CIDRs.
+verification-key discovery. Device enrollment issues a student-bound,
+single-use challenge; verifies a P-256 proof-of-possession signature; atomically
+consumes the challenge, binds one active device, and writes an audit event.
+Enrollment does not require Android attestation-chain verification or Apple
+App Attest. It verifies the account, challenge, public key, and key possession,
+but does not independently prove hardware backing or biometric enforcement.
+Session creation requires an active lecturer assigned to the requested course,
+validates the lecture-hall coordinates and 30–50 m radius, and restricts the
+configured session subnet to the approved campus CIDRs.
 Remaining unimplemented documented routes return an explicit HTTP 501 response;
 they do not simulate successful writes or authentication. In particular,
 attendance verification is still unimplemented and cannot create attendance
@@ -83,42 +83,47 @@ private key in mobile or web bundles. The public-key endpoint returns the
 active key and keys listed in `QR_SIGNING_PREVIOUS_PUBLIC_KEYS_JSON`; retain
 previous keys only long enough to verify tokens issued before rotation.
 
-### Device attestation configuration
+### Biometric device enrollment
 
-Device registration remains unavailable until these values are supplied in
-protected API-server configuration:
+The student-only endpoint `GET /api/biometric/devices/me` returns the active
+device summary or `null`. To enroll, the app obtains a 32-byte challenge from
+`POST /api/biometric/devices/challenge`, creates or loads a P-256 signing key,
+and invokes the native biometric-only signing operation. The registration
+request includes the challenge ID/value, platform, public key/key ID, and
+`proof_signature`; the signature covers the UTF-8 transcript
+`powercode-attendance:device-enrollment:v1\n<lowercase-challenge-id>\n<base64url-challenge>\n<lowercase-key-id>`.
+The backend verifies the P-256 signature and authenticated student/challenge
+binding, then consumes the challenge and stores the device plus audit event in
+one transaction. Invalid proof/challenge attempts are audited without
+persisting signatures, challenges, or biometric data.
 
-- Android: `ANDROID_ATTESTATION_PACKAGE_NAME` (currently
-  `com.powercode.attendance`), one or more approved
-  `ANDROID_ATTESTATION_SIGNER_SHA256S_JSON` fingerprints, and the current
-  Google root certificates in `ANDROID_ATTESTATION_ROOT_CERTS_JSON`.
-  `ANDROID_ATTESTATION_MIN_SECURITY_LEVEL` accepts `TEE` or `STRONGBOX`;
-  `TEE` accepts hardware-backed TEE or StrongBox attestations. The API checks
-  Google’s attestation status list over HTTPS and fails closed if it cannot
-  refresh a stale list.
-- iOS: `APPLE_APP_ATTEST_TEAM_ID`, the final
-  `APPLE_APP_ATTEST_BUNDLE_ID`, `APPLE_APP_ATTEST_ENVIRONMENT`,
-  `APPLE_APP_ATTEST_ROOT_CERT_PEM`, and the exact accepted
-  `APPLE_APP_ATTEST_ALLOWED_BUNDLE_VERSIONS_JSON` values. App Attest binds its
-  proof to both the server challenge and the hash of the existing
-  Secure-Enclave signing key. This verifies app/device integrity and binds the
-  key; Apple App Attest does not directly attest that separate signing key.
+The Android and iOS native implementations request biometric authentication
+with no device-credential fallback and keep the private key outside JavaScript.
+This is a client-side enforcement boundary: without remote attestation, the
+backend cannot independently establish the key's hardware location, the
+installed app's identity, or whether a modified client followed the biometric
+policy. Do not report a registered key as server-attested.
 
-The repository's iOS Xcode project still has a generic example bundle
-identifier, and no production Team ID or Android signing-certificate
-fingerprints have been provided. Configure the real identifiers and signer
-fingerprints before enabling enrollment. The Android root list is the JSON
-array published at <https://android.googleapis.com/attestation/root>; its
-revocation status list is <https://android.googleapis.com/attestation/status>.
-Keep these public trust inputs current. The Apple root certificate is published
-at <https://www.apple.com/certificateauthority/Apple_App_Attestation_Root_CA.pem>.
+SUPER_ADMINs can list enrolled and previously enrolled devices at
+`GET /api/biometric/devices`. The response includes the device `id`, student
+matricule/name, platform, status, and enrollment/revocation timestamps; it does
+not expose public-key material or key identifiers. Use the returned `id` with
+`DELETE /api/biometric/devices/{id}` to permanently delete the device binding.
+The operation writes an immutable audit event; its `device_id` is retained as a
+historical identifier after the device row is removed.
 
-The Android `attestation_object` is base64url-encoded JSON containing
-`certificate_chain`, an ordered array of base64 DER certificates. The iOS value
-is the base64url-encoded App Attest CBOR object; iOS also sends its App Attest
-key identifier. Both platforms send the original 32-byte challenge and the
-separately registered P-256 public key. The challenge itself is stored only as
-a SHA-256 digest and can be consumed once.
+SUPER_ADMINs can manage student accounts through `GET /api/students` (bounded
+`limit`/`offset` pagination), `GET /api/students/{matricule_number}`, and
+`DELETE /api/students/{matricule_number}`. The list/detail responses omit
+password hashes. Deletion atomically removes the student, device bindings,
+challenges, and attendance records, while retaining immutable audit history
+and the matricule counter.
+
+The database retains nullable columns from an earlier attestation-based
+design for migration compatibility. The current registration endpoint does
+not populate or trust those fields, and `security_level` is null for newly
+registered devices. Do not configure Android attestation roots or Apple App
+Attest values for this enrollment flow.
 
 ### Campus Wi-Fi and trusted proxy configuration
 

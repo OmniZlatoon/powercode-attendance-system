@@ -52,4 +52,20 @@ describe('identity database migration', () => {
     expect(migration).toContain('is_active BOOLEAN');
     expect(migration).toContain('created_at TIMESTAMPTZ');
   });
+
+  it('creates an expiring, single-use challenge table for biometric sign-in', () => {
+    const migration = readFileSync(
+      join(migrationsDirectory, '006_student_biometric_login_challenges.js'),
+      'utf8',
+    );
+
+    expect(migration).toContain(
+      'CREATE TABLE devices.student_biometric_login_challenges',
+    );
+    expect(migration).toContain(
+      'REFERENCES devices.biometric_devices(id) ON DELETE CASCADE',
+    );
+    expect(migration).toContain('CHECK (octet_length(challenge_hash) = 32)');
+    expect(migration).toContain('consumed_at TIMESTAMPTZ');
+  });
 });

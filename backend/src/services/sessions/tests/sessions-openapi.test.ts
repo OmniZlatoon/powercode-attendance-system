@@ -39,6 +39,14 @@ describe('session OpenAPI contract', () => {
     expect(
       response.body.paths['/sessions/{id}/attendance'].get['x-required-access'],
     ).toBe('LECTURER_OWNER_OR_ADMIN');
+    expect(response.body.paths['/sessions/{id}/attendance'].get['x-contract-status']).toBe(
+      'approved',
+    );
+    expect(
+      response.body.paths['/sessions/{id}/attendance'].get.responses['200'].content[
+        'application/json'
+      ].schema,
+    ).toEqual({ $ref: '#/components/schemas/AttendancePage' });
   });
 
   it('documents the implementation status of session operations', async () => {

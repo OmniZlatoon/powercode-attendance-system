@@ -5,7 +5,9 @@ import {
   getStudentProfile,
   loginStudent,
   type StudentProfile,
+  type StudentSession,
 } from '../services/api';
+import { loginStudentBiometrically } from '../services/biometric-login';
 
 const KEYCHAIN_SERVICE = 'com.powercode.attendance.student-session';
 
@@ -19,12 +21,34 @@ type AuthState = {
   matriculePrefill: string;
   restoreSession: () => Promise<void>;
   signIn: (identifier: string, password: string) => Promise<void>;
+  signInWithBiometrics: (matriculeNumber: string) => Promise<void>;
+  signInWithSession: (session: StudentSession) => Promise<void>;
   signOut: () => Promise<void>;
   setMatriculePrefill: (matricule: string) => void;
 };
 
 function messageFrom(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
+}
+
+async function saveSession(session: StudentSession): Promise<void> {
+  try {
+    const saved = await Keychain.setGenericPassword(
+      session.student.matricule_number,
+      session.access_token,
+      {
+        service: KEYCHAIN_SERVICE,
+        accessible: Keychain.ACCESSIBLE.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      },
+    );
+    if (!saved) {
+      throw new Error('Secure storage did not save the sign-in.');
+    }
+  } catch {
+    throw new Error(
+      'Secure sign-in storage is unavailable. You have not been signed in.',
+    );
+  }
 }
 
 export const useAuthStore = create<AuthState>((set) => ({
@@ -93,23 +117,30 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   signIn: async (identifier, password) => {
     const session = await loginStudent(identifier, password);
-    try {
-      const saved = await Keychain.setGenericPassword(
-        session.student.matricule_number,
-        session.access_token,
-        {
-          service: KEYCHAIN_SERVICE,
-          accessible: Keychain.ACCESSIBLE.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-        },
-      );
-      if (!saved) {
-        throw new Error('Secure storage did not save the sign-in.');
-      }
-    } catch {
-      throw new Error(
-        'Secure sign-in storage is unavailable. You have not been signed in.',
-      );
-    }
+    await saveSession(session);
+    set({
+      status: 'authenticated',
+      accessToken: session.access_token,
+      student: session.student,
+      restoreError: null,
+      matriculePrefill: '',
+    });
+  },
+
+  signInWithBiometrics: async (matriculeNumber) => {
+    const session = await loginStudentBiometrically(matriculeNumber);
+    await saveSession(session);
+    set({
+      status: 'authenticated',
+      accessToken: session.access_token,
+      student: session.student,
+      restoreError: null,
+      matriculePrefill: '',
+    });
+  },
+
+  signInWithSession: async (session) => {
+    await saveSession(session);
     set({
       status: 'authenticated',
       accessToken: session.access_token,

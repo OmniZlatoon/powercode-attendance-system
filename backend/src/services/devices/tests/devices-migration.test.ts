@@ -76,4 +76,28 @@ describe('biometric device database migration', () => {
     expect(migration).toContain('expires_at TIMESTAMPTZ');
     expect(migration).toContain('consumed_at TIMESTAMPTZ');
   });
+
+  it('preserves historical audit device IDs after device rows are deleted', () => {
+    const migration = readFileSync(
+      join(migrationsDirectory, '007_preserve_audit_device_ids.js'),
+      'utf8',
+    );
+
+    expect(migration).toContain('security_audit_logs_device_id_fkey');
+    expect(migration).toContain('audit.security_audit_logs.device_id');
+    expect(migration).toContain('Historical device identifier');
+    expect(migration).toContain('forward-only');
+  });
+
+  it('preserves historical attendance device IDs after device rows are deleted', () => {
+    const migration = readFileSync(
+      join(migrationsDirectory, '008_preserve_historical_attendance_device_ids.js'),
+      'utf8',
+    );
+
+    expect(migration).toContain('authentication_challenges_device_id_fkey');
+    expect(migration).toContain('attendance_records_device_id_fkey');
+    expect(migration).toContain('attendance_records.device_id');
+    expect(migration).toContain('forward-only');
+  });
 });
