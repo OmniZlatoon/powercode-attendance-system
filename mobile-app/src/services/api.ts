@@ -47,6 +47,19 @@ export type DeviceEnrollmentChallenge = {
   expires_at: string;
 };
 
+export type StudentBiometricLoginChallenge = {
+  challenge_id: string;
+  challenge: string;
+  expires_at: string;
+};
+
+export type StudentBiometricLoginInput = {
+  matricule_number: string;
+  challenge_id: string;
+  challenge: string;
+  proof_signature: string;
+};
+
 export type DevicePlatform = 'ANDROID' | 'IOS';
 
 export type BiometricDeviceRegistrationInput = {
@@ -56,8 +69,7 @@ export type BiometricDeviceRegistrationInput = {
   key_id: string;
   public_key_format: 'SPKI_DER_BASE64';
   public_key: string;
-  attestation_key_id?: string;
-  attestation_object: string;
+  proof_signature: string;
 };
 
 export type BiometricDevice = {
@@ -194,6 +206,28 @@ function parseDeviceEnrollmentChallenge(
   };
 }
 
+function parseStudentSession(value: unknown): StudentSession | null {
+  if (
+    !isRecord(value) ||
+    typeof value.access_token !== 'string' ||
+    !value.access_token ||
+    value.token_type !== 'Bearer' ||
+    typeof value.expires_in !== 'number' ||
+    !Number.isFinite(value.expires_in) ||
+    value.expires_in <= 0
+  ) {
+    return null;
+  }
+  const student = parseStudentProfile(value.student);
+  if (!student) return null;
+  return {
+    access_token: value.access_token,
+    token_type: 'Bearer',
+    expires_in: value.expires_in,
+    student,
+  };
+}
+
 function parseBiometricDevice(value: unknown): BiometricDevice | null {
   if (
     !isRecord(value) ||
@@ -294,10 +328,12 @@ async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
         'The server took too long to respond. Check your connection and try again.',
       );
     }
+    const contentType =
+      response.headers.get('content-type')?.slice(0, 100) ?? 'missing content type';
     throw new ApiClientError(
       response.status,
       'INVALID_RESPONSE',
-      'The server returned an unreadable response. Try again later.',
+      `The server returned an unreadable response for ${path} (HTTP ${response.status}, ${contentType}). Try again later.`,
     );
   }
   clearTimeout(timeout);
@@ -387,35 +423,51 @@ export async function loginStudent(
     method: 'POST',
     body: JSON.stringify({ identifier, password }),
   });
-  if (
-    !isRecord(body) ||
-    typeof body.access_token !== 'string' ||
-    !body.access_token ||
-    body.token_type !== 'Bearer' ||
-    typeof body.expires_in !== 'number' ||
-    !Number.isFinite(body.expires_in) ||
-    body.expires_in <= 0
-  ) {
+  const session = parseStudentSession(body);
+  if (!session) {
     throw new ApiClientError(
       200,
       'INVALID_RESPONSE',
       'The sign-in response was incomplete. Try again later.',
     );
   }
-  const student = parseStudentProfile(body.student);
-  if (!student) {
+  return session;
+}
+
+export async function createStudentBiometricLoginChallenge(
+  matriculeNumber: string,
+): Promise<StudentBiometricLoginChallenge> {
+  const body = await requestJson('/auth/student/biometric/challenge', {
+    method: 'POST',
+    body: JSON.stringify({ matricule_number: matriculeNumber }),
+  });
+  const challenge = parseDeviceEnrollmentChallenge(body);
+  if (!challenge) {
     throw new ApiClientError(
       200,
       'INVALID_RESPONSE',
-      'The sign-in response did not contain a valid student profile.',
+      'The biometric sign-in challenge was invalid.',
     );
   }
-  return {
-    access_token: body.access_token,
-    token_type: 'Bearer',
-    expires_in: body.expires_in,
-    student,
-  };
+  return challenge;
+}
+
+export async function loginStudentWithBiometrics(
+  input: StudentBiometricLoginInput,
+): Promise<StudentSession> {
+  const body = await requestJson('/auth/student/biometric/login', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  const session = parseStudentSession(body);
+  if (!session) {
+    throw new ApiClientError(
+      200,
+      'INVALID_RESPONSE',
+      'The biometric sign-in response was incomplete. Try again later.',
+    );
+  }
+  return session;
 }
 
 export async function getStudentProfile(
@@ -451,6 +503,31 @@ export async function createDeviceEnrollmentChallenge(
     );
   }
   return challenge;
+}
+
+export async function getMyBiometricDevice(
+  accessToken: string,
+): Promise<BiometricDevice | null> {
+  const body = await requestJson('/biometric/devices/me', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!isRecord(body) || !('device' in body)) {
+    throw new ApiClientError(
+      200,
+      'INVALID_RESPONSE',
+      'The active device response was invalid.',
+    );
+  }
+  if (body.device === null) return null;
+  const device = parseBiometricDevice(body.device);
+  if (!device) {
+    throw new ApiClientError(
+      200,
+      'INVALID_RESPONSE',
+      'The active device response was invalid.',
+    );
+  }
+  return device;
 }
 
 export async function registerBiometricDevice(

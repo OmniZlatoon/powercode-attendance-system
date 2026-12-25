@@ -1,99 +1,132 @@
-# P3-01 Hardware Key Pair Generation (`registerDevice`)
+# Biometric-Gated Device Enrollment
 
-## Scope
+## Scope and assurance
 
-Implements native generation or retrieval of one per-install ECDSA P-256
-signing key. This task does not request the backend enrollment challenge,
-upload an attestation chain, call `POST /api/biometric/devices`, or modify
-attendance UI.
+Student device registration uses a server-issued, single-use challenge and a
+P-256 proof-of-possession signature. Android and iOS native code perform the
+signing operation after biometric-only OS authentication; the private key is
+never returned to JavaScript. Android certificate-chain validation and Apple
+App Attest are not enrollment prerequisites.
+
+The backend verifies the authenticated account, challenge binding/freshness,
+public key, and possession of its corresponding private key. Without remote
+attestation, it cannot independently prove app identity, hardware backing, or
+that a modified client enforced a biometric prompt. Do not describe a
+registered key as server-attested or rely on client-reported security level as
+server evidence.
+
+## Enrollment flow
+
+1. The authenticated student queries `GET /api/biometric/devices/me`. A
+   non-null active-device response blocks a second registration; `null` allows
+   enrollment from new-account onboarding or the existing-account dashboard.
+2. The app requests a 32-byte challenge from
+   `POST /api/biometric/devices/challenge`.
+3. Native code creates or loads the platform key, forms the UTF-8 transcript
+   `powercode-attendance:device-enrollment:v1\n<lowercase-challenge-id>\n<base64url-challenge>\n<lowercase-key-id>`,
+   and signs it with ECDSA P-256/SHA-256 after biometric-only authentication.
+4. The app submits the challenge ID/value, platform, P-256 SPKI public key,
+   key ID, and standard-Base64 DER ECDSA `proof_signature` to
+   `POST /api/biometric/devices`.
+5. The backend verifies the signature and challenge/account binding, then
+   consumes the challenge and creates the active-device record atomically.
+   Android promotes its pending local key only after server success.
+
+Pending retry state is currently held in process memory. Do not assume
+registration recovery after process loss is implemented. A failed,
+cancelled, expired, replayed, or invalidated attempt must not be reported as
+successful enrollment.
 
 ## Platform behavior
 
 ### Android
 
-- Selects availability/authentication policy by API level: API 24-28 checks
-  fingerprint availability with `FingerprintManagerCompat`; API 29 checks
-  `BIOMETRIC_STRONG` while retaining the legacy per-use Keystore API; API 30+
-  uses `BIOMETRIC_STRONG` with the modern per-use authentication parameters.
-  Availability failures are surfaced explicitly and key creation fails closed.
-- Generates the `secp256r1` signing key under a stable Android Keystore alias.
-  It requires biometric authorization for each cryptographic use, restricts
-  authentication to strong biometrics on supported API levels, verifies
-  secure-hardware enforcement where Android exposes that property, and enables
-  invalidation after biometric enrollment changes. It also checks that reused
-  aliases remain generated P-256, sign-only, and SHA-256 keys. The
-  implementation fails closed if key metadata does not confirm these
-  requirements. Android 11+ uses
-  `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG)`; older Android
-  versions use the deprecated validity-duration API with `-1`, which means
-  authentication is required for every key use.
-- Verifies the key is protected by secure hardware and reports `TEE` or
-  `STRONGBOX`. It fails closed for software-backed keys.
-- Reuses the existing key on retry rather than silently replacing it. The
-  private key is never encoded or returned to JavaScript.
+- API 24-28 checks enrolled fingerprint availability. API 29+ requires
+  `BIOMETRIC_STRONG`; unavailable biometrics fail closed.
+- Creates challenge-specific P-256 signing aliases. The private key remains
+  in Android Keystore, requires per-use biometric authorization, requests
+  invalidation after biometric enrollment changes, and is rejected locally
+  if it is not hardware-backed where the platform exposes that property.
+- Uses AndroidX `BiometricPrompt` with `BIOMETRIC_STRONG`, a Cancel button,
+  and a `CryptoObject(Signature)`. No `DEVICE_CREDENTIAL` authenticator or
+  device PIN/password fallback is requested.
+- Starts the prompt on the activity UI thread only when fragment state is safe;
+  a transient prompt-launch state error is deferred and retried once with a
+  freshly prepared signing operation.
+- Retries once with a freshly prepared signing operation after
+  `ERROR_CANCELED`, `ERROR_HW_UNAVAILABLE`, or `ERROR_UNABLE_TO_PROCESS`.
+  Explicit user cancellation, lockout, and other errors do not trigger another
+  prompt.
+- Does not set an attestation challenge or return a certificate chain.
 
 ### iOS
 
-- Requires an enrolled biometric using
-  `LAContext.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics)`.
-- Generates a P-256 key with `kSecAttrTokenIDSecureEnclave`,
-  `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, and access control flags
-  `.privateKeyUsage` and `.biometryCurrentSet`.
-- Reuses the existing tagged Secure Enclave key and fails explicitly if
-  Keychain access or key creation fails. The private key is never exported.
-- iOS has no device-passcode policy fallback in this key access-control
-  configuration.
+- Requires
+  `LAContext.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics)`;
+  device passcode fallback is not requested.
+- Uses a P-256 Secure Enclave key protected by
+  `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`,
+  `.privateKeyUsage`, and `.biometryCurrentSet`.
+- Uses the authenticated `LAContext` to access the key and sign. Biometric
+  set changes invalidate access; recovery and server-state synchronization
+  are not yet complete.
+- iOS compilation and physical-device testing require macOS/Xcode and a
+  supported iPhone.
 
-### Shared JavaScript contract
+## Shared native API
 
-`registerDevice()` returns `algorithm`, a SHA-256 `keyId`, `publicKey` encoded
-as base64 SubjectPublicKeyInfo DER, `publicKeyFormat`, and `securityLevel`.
-It validates native metadata and propagates native failures. No biometric
-image, template, or private-key material crosses the native bridge.
+`registerDevice(challengeId, challenge)` returns the algorithm, key ID,
+SPKI-DER public key, and enrollment proof signature. It does not return
+attestation or security-level claims. `signAttendance(message, studentId)`
+requests a fresh biometric-only signing operation and returns a standard-Base64
+ECDSA signature. Attendance API integration is a later wave; exposing this
+native operation does not mean check-in signing has been integrated.
 
-## Verification
+On Android, `activateDeviceKey(challengeId, studentId)` records the pending
+alias only after server registration succeeds. Existing legacy aliases are
+not automatically deleted or replaced; the old v1 key-generation path and
+abandoned-key cleanup require an explicit recovery/retention policy.
 
-- `npm test -- --runInBand src/native/biometricAttendance.test.ts` — includes
-  valid public metadata, malformed metadata, and native-error propagation
-  cases.
-- `npm run typecheck`.
-- Android:
-  `.\gradlew.bat :app:compileDebugKotlin :app:testDebugUnitTest --tests com.powercode.attendance.biometric.BiometricAvailabilityReasonTest :app:assembleDebugAndroidTest :app:assembleDebug --no-daemon`
-  — passed on Windows; the Android instrumentation-test source compiled and
-  the debug APK/test APK assembled.
-- Android device test:
-  `BiometricDeviceKeyStoreTest` was run on a Galaxy Note 8 (SM-N950F, Android
-  9/API 28, build `N950FXXUGDZEA`, using
-  `adb -s ce0617163d426539037e shell am instrument`. With the device owner
-  confirming fingerprint-only enrollment, the old unregistered test alias
-  was deleted by a temporary test-only helper and a fresh-key run passed. The
-  test asserted `isInvalidatedByBiometricEnrollment() == true`, hardware
-  backing, per-use authentication (`-1` seconds), and null private-key
-  encoding, along with key algorithm/purpose/digest metadata. The availability
-  test passed with
-  `modality=FINGERPRINT_ONLY result=0 reason=available`.
-- This result supports (but does not prove) that fingerprint-only enrollment
-  made a difference compared with the earlier alias. It does not prove that a
-  later biometric enrollment change actually invalidates the key; that
-  controlled test remains outstanding. The test-generated key is local and
-  unregistered. The temporary alias-cleanup test source was removed after
-  use; `adb shell pm clear` was not run.
-- Android 9 does not expose
-  `isUserAuthenticationRequirementEnforcedBySecureHardware`,
-  `userAuthenticationType`, or `securityLevel` through these `KeyInfo`
-  properties. The test therefore does not claim values for those properties.
-- Do not mark the complete P3-01 enrollment flow done: server challenge,
-  attestation, backend registration, biometric-authorized `CryptoObject`
-  signing, controlled enrollment-change testing, and iOS device verification
-  remain outstanding.
-- iOS native compilation and Secure Enclave device tests require macOS/Xcode
-  and a supported physical iPhone; they cannot be claimed as passed on this
-  Windows host.
+## Biometric sign-in and local key-index recovery
 
-## Integration boundary
+Biometric sign-in signs a short-lived server challenge with the registered
+key, then verifies the signature on the backend before issuing a student
+session. The native login result includes the key's public-key identifier;
+after the backend accepts the proof, Android repairs its active-alias index
+using that identifier. This handles a process interruption after server-side
+enrollment but before the local alias was activated without trusting an
+unverified local key.
 
-FR-05/FR-06 also describe a 32-byte server challenge, Android attestation
-chain / Apple App Attest, and backend public-key registration. Those are not
-implemented by this native-key-generation slice. Do not mark the overall
-device-enrollment flow complete until those server-bound steps and iOS device
-verification are separately implemented and tested.
+If the Android active-alias index is missing, the app may use the sole locally
+stored candidate to sign the challenge. The backend still accepts it only if
+it is the active key registered for the submitted matricule. If local keys are
+ambiguous, password-authenticated device-status lookup supplies the active
+server key identifier and the app repairs the index only after an exact public
+key match. A missing/mismatched key is not replaced or silently re-enrolled;
+administrator-verified recovery remains required. iOS uses its single
+Secure Enclave key and does not use the Android alias index.
+
+Android biometric login retries a local `KEY_NOT_AVAILABLE` key lookup once
+with the same unconsumed server challenge. It does not create or replace a key,
+and a persistent or ambiguous key mismatch still fails closed.
+
+## Validation status
+
+- Backend device tests: **65/65 passed**.
+- Focused mobile biometric sign-in, key recovery, onboarding, API, and auth tests:
+  **53/53 passed**.
+- Backend and mobile TypeScript checks passed.
+- Android `:app:assembleDebug` and `:app:connectedDebugAndroidTest` passed,
+  including **4/4 tests** on Galaxy Note 8 (SM-N950F, Android 9/API 28).
+  These tests cover key metadata and signature preparation, not biometric
+  prompt interaction or end-to-end server registration.
+- The updated Android debug APK was installed on the connected Galaxy Note 8.
+- Connected instrumentation fixtures use test-only student identifiers so
+  test setup/cleanup cannot delete a real student's local key index.
+- Android changed-file ESLint completed without errors. The first
+  instrumentation run exposed signing payload updates before authorization;
+  payload updates now occur only after BiometricPrompt succeeds.
+- Interactive Android biometric sign-in/enrollment prompt behavior,
+  cancellation/lockout and no-fallback acceptance, iOS compilation/device
+  testing, and biometric-invalidation recovery acceptance remain open. Earlier test results from the
+  attestation-based flow do not validate this implementation.

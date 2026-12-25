@@ -18,6 +18,7 @@ describe('attendance OpenAPI contract', () => {
     expect(response.body.paths).toHaveProperty('/attendance/verify');
     expect(response.body.paths).toHaveProperty('/attendance/{id}/review');
     expect(response.body.paths).toHaveProperty('/attendance/manual-exception');
+    expect(response.body.paths).toHaveProperty('/attendance/history');
   });
 
   it('marks attendance operations as planned', async () => {
@@ -28,6 +29,7 @@ describe('attendance OpenAPI contract', () => {
       '/attendance/verify',
       '/attendance/{id}/review',
       '/attendance/manual-exception',
+      '/attendance/history',
     ]) {
       const operation =
         path === '/attendance/challenges'
@@ -36,7 +38,9 @@ describe('attendance OpenAPI contract', () => {
             ? response.body.paths[path].post
             : path === '/attendance/{id}/review'
               ? response.body.paths[path].patch
-              : response.body.paths[path].post;
+              : path === '/attendance/history'
+                ? response.body.paths[path].get
+                : response.body.paths[path].post;
 
       expect(operation['x-implementation-status']).toBe('planned');
     }
@@ -51,6 +55,7 @@ describe('attendance OpenAPI contract', () => {
     expect(response.body.paths['/attendance/manual-exception'].post['x-required-access']).toBe(
       'ADMIN_OR_SUPER_ADMIN',
     );
+    expect(response.body.paths['/attendance/history'].get['x-required-access']).toBe('STUDENT');
   });
 
   it('includes the review record path parameter', async () => {
@@ -62,5 +67,28 @@ describe('attendance OpenAPI contract', () => {
         expect.objectContaining({ name: 'id', in: 'path', required: true }),
       ]),
     );
+  });
+
+  it('publishes the approved payload schemas without implying implementation', async () => {
+    const response = await request(app).get('/api/openapi.json');
+    const paths = response.body.paths;
+
+    expect(paths['/attendance/challenges'].post.requestBody.content['application/json'].schema).toEqual({
+      $ref: '#/components/schemas/AttendanceChallengeRequest',
+    });
+    expect(paths['/attendance/verify'].post.requestBody.content['application/json'].schema).toEqual({
+      $ref: '#/components/schemas/AttendanceVerificationRequest',
+    });
+    expect(paths['/attendance/verify'].post.responses).toHaveProperty('501');
+    expect(paths['/attendance/verify'].post['x-contract-status']).toBe('approved');
+    expect(paths['/attendance/verify'].post.responses).not.toHaveProperty('422');
+    expect(paths['/attendance/history'].get.responses['200'].content['application/json'].schema).toEqual({
+      $ref: '#/components/schemas/AttendanceHistoryPage',
+    });
+    expect(response.body.components.schemas).toHaveProperty('ApiError');
+    expect(response.body.components.schemas.ManualAttendanceExceptionRequest).toMatchObject({
+      required: ['matricule_number', 'session_id', 'reason'],
+      properties: { reason: { minLength: 1 } },
+    });
   });
 });

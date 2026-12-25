@@ -1,5 +1,14 @@
 import { plannedOperation } from '../../openapi/operation';
 
+const errorResponse = (description: string) => ({
+  description,
+  content: {
+    'application/json': {
+      schema: { $ref: '#/components/schemas/ApiError' },
+    },
+  },
+});
+
 export const sessionsOpenApiPaths = {
   '/sessions': {
     post: {
@@ -170,12 +179,52 @@ export const sessionsOpenApiPaths = {
     },
   },
   '/sessions/{id}/attendance': {
-    get: plannedOperation(
-      'Sessions',
-      'getSessionAttendance',
-      'Get session attendance',
-      'LECTURER_OWNER_OR_ADMIN',
-      'id',
-    ),
+    get: {
+      ...plannedOperation(
+        'Sessions',
+        'getSessionAttendance',
+        'Get session attendance',
+        'LECTURER_OWNER_OR_ADMIN',
+        'id',
+      ),
+      'x-contract-status': 'approved',
+      description:
+        'Returns joined student details and verification outcomes for the session. Only the owning lecturer, ADMIN, or SUPER_ADMIN may access it; raw GPS/Wi-Fi identifiers and audit metadata are excluded.',
+      parameters: [
+        {
+          name: 'id',
+          in: 'path',
+          required: true,
+          schema: { type: 'string', pattern: '^[1-9][0-9]*$' },
+        },
+        {
+          name: 'limit',
+          in: 'query',
+          required: false,
+          schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 },
+        },
+        {
+          name: 'offset',
+          in: 'query',
+          required: false,
+          schema: { type: 'integer', minimum: 0, default: 0 },
+        },
+      ],
+      responses: {
+        '200': {
+          description: 'The paginated attendance roster.',
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/AttendancePage' },
+            },
+          },
+        },
+        '400': errorResponse('The session ID or pagination parameters are invalid.'),
+        '401': errorResponse('A valid staff bearer token is required.'),
+        '403': errorResponse('The caller is not the session owner or an authorized administrator.'),
+        '404': errorResponse('The session was not found.'),
+        '501': errorResponse('Session attendance roster is not implemented.'),
+      },
+    },
   },
 };

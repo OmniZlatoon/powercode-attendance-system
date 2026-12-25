@@ -4,9 +4,12 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Text, TextInput } from 'react-native';
 import {
   getDepartments,
+  loginStudent,
   registerStudent,
   type StudentProfile,
+  type StudentSession,
 } from '../services/api';
+import { registerDeviceForCurrentPlatform } from '../services/device-enrollment';
 import OnboardingScreen from './OnboardingScreen';
 import { useAuthStore } from '../state/authStore';
 
@@ -31,7 +34,12 @@ jest.mock('react-native-safe-area-context', () => {
 jest.mock('../services/api', () => ({
   ApiClientError: class ApiClientError extends Error {},
   getDepartments: jest.fn(),
+  loginStudent: jest.fn(),
   registerStudent: jest.fn(),
+}));
+
+jest.mock('../services/device-enrollment', () => ({
+  registerDeviceForCurrentPlatform: jest.fn(),
 }));
 
 const profile: StudentProfile = {
@@ -43,8 +51,17 @@ const profile: StudentProfile = {
   level: 300,
 };
 
+const session: StudentSession = {
+  access_token: 'enrollment-token',
+  token_type: 'Bearer',
+  expires_in: 900,
+  student: profile,
+};
+
 const departments = jest.mocked(getDepartments);
+const login = jest.mocked(loginStudent);
 const registerAccount = jest.mocked(registerStudent);
+const biometricSignIn = jest.fn<Promise<void>, [string]>();
 
 function visibleText(renderer: ReactTestRenderer.ReactTestRenderer): string {
   return renderer.root
@@ -55,30 +72,27 @@ function visibleText(renderer: ReactTestRenderer.ReactTestRenderer): string {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  useAuthStore.setState({
-    status: 'signedOut',
-    accessToken: null,
-    student: null,
-    restoreError: null,
-    matriculePrefill: '',
+  ReactTestRenderer.act(() => {
+    useAuthStore.setState({
+      status: 'signedOut',
+      accessToken: null,
+      student: null,
+      restoreError: null,
+      matriculePrefill: '',
+      signInWithBiometrics: biometricSignIn,
+    });
   });
   departments.mockResolvedValue([
     { dept_id: '4', dept_name: 'Computer Science' },
   ]);
+  login.mockResolvedValue(session);
   registerAccount.mockResolvedValue(profile);
+  biometricSignIn.mockResolvedValue(undefined);
 });
 
-it('creates an account, simulates device binding, and prefills the next sign-in', async () => {
-  let resolveDepartmentList: (
-    value: { dept_id: string; dept_name: string }[],
-  ) => void = () => undefined;
-  departments.mockReturnValue(
-    new Promise(resolve => {
-      resolveDepartmentList = resolve;
-    }),
-  );
+it('creates an account without claiming enrollment and returns to sign in explicitly', async () => {
   let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
-  await ReactTestRenderer.act(() => {
+  await ReactTestRenderer.act(async () => {
     renderer = ReactTestRenderer.create(
       <SafeAreaProvider>
         <OnboardingScreen
@@ -87,12 +101,6 @@ it('creates an account, simulates device binding, and prefills the next sign-in'
         />
       </SafeAreaProvider>,
     );
-  });
-  await ReactTestRenderer.act(async () => {
-    resolveDepartmentList([
-      { dept_id: '1', dept_name: 'SOFTWARE ENGINEERING' },
-      { dept_id: '4', dept_name: 'Computer Science' },
-    ]);
     await new Promise<void>(resolve => setImmediate(resolve));
   });
 
@@ -115,7 +123,6 @@ it('creates an account, simulates device binding, and prefills the next sign-in'
   await ReactTestRenderer.act(() => {
     renderer!.root.findByProps({ testID: 'department-picker' }).props.onPress();
   });
-  expect(visibleText(renderer!)).toContain('SOFTWARE ENGINEERING');
   await ReactTestRenderer.act(() => {
     renderer!.root
       .findByProps({ testID: 'department-option-4' })
@@ -135,11 +142,15 @@ it('creates an account, simulates device binding, and prefills the next sign-in'
     department_id: profile.department_id,
     level: 300,
   });
-  expect(visibleText(renderer!)).toContain('does not use biometrics');
+  expect(visibleText(renderer!)).toContain(
+    'Enrollment completes only after the server verifies the challenge-bound key proof and records this device.',
+  );
+  expect(visibleText(renderer!)).not.toContain('simulation only');
+  expect(registerDeviceForCurrentPlatform).not.toHaveBeenCalled();
 
   await ReactTestRenderer.act(() => {
     renderer!.root
-      .findByProps({ testID: 'simulate-device-binding' })
+      .findByProps({ testID: 'return-to-sign-in' })
       .props.onPress();
   });
 
@@ -149,8 +160,51 @@ it('creates an account, simulates device binding, and prefills the next sign-in'
   expect(identifier.findByType(TextInput).props.value as string).toBe(
     profile.matricule_number,
   );
-  expect(visibleText(renderer!)).toContain('Device binding was simulated');
+  expect(visibleText(renderer!)).toContain('Device enrollment was not completed');
   expect(useAuthStore.getState().matriculePrefill).toBe(
     profile.matricule_number,
   );
+});
+
+it('offers biometric sign-in and requires a matricule for the local device key', async () => {
+  let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
+  await ReactTestRenderer.act(async () => {
+    renderer = ReactTestRenderer.create(
+      <SafeAreaProvider>
+        <OnboardingScreen
+          restoreError={null}
+          onRetryRestore={() => undefined}
+        />
+      </SafeAreaProvider>,
+    );
+    await new Promise<void>(resolve => setImmediate(resolve));
+  });
+
+  expect(visibleText(renderer!)).toContain('Sign in with biometrics');
+  await ReactTestRenderer.act(() => {
+    renderer!.root
+      .findByProps({ testID: 'student-identifier' })
+      .props.onChangeText(profile.email);
+  });
+  await ReactTestRenderer.act(async () => {
+    await renderer!.root
+      .findByProps({ testID: 'student-biometric-sign-in' })
+      .props.onPress();
+  });
+  expect(visibleText(renderer!)).toContain(
+    'Enter your matricule number to use biometric sign-in.',
+  );
+  expect(biometricSignIn).not.toHaveBeenCalled();
+
+  await ReactTestRenderer.act(() => {
+    renderer!.root
+      .findByProps({ testID: 'student-identifier' })
+      .props.onChangeText(profile.matricule_number);
+  });
+  await ReactTestRenderer.act(async () => {
+    await renderer!.root
+      .findByProps({ testID: 'student-biometric-sign-in' })
+      .props.onPress();
+  });
+  expect(biometricSignIn).toHaveBeenCalledWith(profile.matricule_number);
 });

@@ -1,12 +1,23 @@
 import type { Request, Response } from 'express';
 import {
+  createHash,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from 'node:crypto';
+import { pool } from '../../../db/pool';
+import {
   createStaffAccount,
   createStudentAccount,
+  deleteStudentAccount as deleteStudentAccountRecord,
+  findStudentAdminSummary,
   findStudentByIdentifier,
   findStudentByEmail,
   findStaffByEmail,
   findStudentProfile,
+  listStudentAccounts,
   recordLoginAudit,
+  type StudentProfile,
   type StaffPrincipal,
   type StaffRole,
 } from '../models/identity.model';
@@ -14,6 +25,10 @@ import {
   createStaffAccessToken,
   createStudentAccessToken,
 } from '../models/access-token';
+import {
+  parseStudentBiometricLoginInput,
+  verifyStudentBiometricLoginProof,
+} from '../models/student-biometric-login';
 import { hashPassword, verifyPassword } from '../models/password';
 import { notImplemented } from '../../../middleware/not-implemented.controller';
 
@@ -22,6 +37,7 @@ const studentLevels = [200, 300, 400, 600] as const;
 const MIN_STUDENT_PASSWORD_LENGTH = 12;
 const MAX_STUDENT_PASSWORD_LENGTH = 1024;
 const MAX_POSTGRES_BIGINT = 9_223_372_036_854_775_807n;
+const STUDENT_MATRICULE_PATTERN = /^LMUI-\d{2}-\d{4}$/i;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -87,6 +103,27 @@ function getStudentPrincipal(value: unknown): { matricule_number: string } | nul
     return null;
   }
   return { matricule_number: value.matricule_number };
+}
+
+function parseStudentMatricule(value: unknown): string | null {
+  if (typeof value !== 'string' || !STUDENT_MATRICULE_PATTERN.test(value)) {
+    return null;
+  }
+  return value.toUpperCase();
+}
+
+function parsePaginationValue(
+  value: unknown,
+  defaultValue: number,
+  minimum: number,
+  maximum: number,
+): number | null {
+  if (value === undefined) return defaultValue;
+  if (typeof value !== 'string' || !/^(0|[1-9]\d*)$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= minimum && parsed <= maximum
+    ? parsed
+    : null;
 }
 
 export async function registerStudent(
@@ -264,6 +301,248 @@ export async function loginStudent(
   });
 }
 
+export async function createStudentBiometricLoginChallenge(
+  request: Request,
+  response: Response,
+): Promise<void> {
+  const body: unknown = request.body;
+  if (
+    !isRecord(body) ||
+    Object.keys(body).some((field) => field !== 'matricule_number') ||
+    typeof body.matricule_number !== 'string' ||
+    !STUDENT_MATRICULE_PATTERN.test(body.matricule_number)
+  ) {
+    respondError(
+      response,
+      400,
+      'INVALID_REQUEST',
+      'A valid student matricule number is required.',
+    );
+    return;
+  }
+
+  const matriculeNumber = body.matricule_number.toUpperCase();
+  const challenge = randomBytes(32);
+  const challengeId = randomUUID();
+  await pool.query(
+    `DELETE FROM devices.student_biometric_login_challenges
+      WHERE expires_at < now() - interval '1 day'`,
+  );
+  const registeredDevice = await pool.query<{
+    id: string;
+  }>(
+    `SELECT id::text
+       FROM devices.biometric_devices
+      WHERE matricule_number = $1
+        AND status = 'ACTIVE'
+      LIMIT 1`,
+    [matriculeNumber],
+  );
+
+  let expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+  if (registeredDevice.rows[0]) {
+    const issued = await pool.query<{ expires_at: Date | string }>(
+      `INSERT INTO devices.student_biometric_login_challenges
+         (challenge_id, device_id, challenge_hash, expires_at)
+       SELECT $1::uuid, id, $2, now() + interval '5 minutes'
+         FROM devices.biometric_devices
+        WHERE id = $3::bigint
+          AND status = 'ACTIVE'
+       RETURNING expires_at`,
+      [
+        challengeId,
+        createHash('sha256').update(challenge).digest(),
+        registeredDevice.rows[0].id,
+      ],
+    );
+    if (issued.rows[0]) {
+      const issuedExpiry = issued.rows[0].expires_at;
+      expiresAt =
+        issuedExpiry instanceof Date
+          ? issuedExpiry
+          : new Date(issuedExpiry);
+    }
+  }
+
+  response
+    .set('Cache-Control', 'no-store')
+    .status(201)
+    .json({
+      challenge_id: challengeId,
+      challenge: challenge.toString('base64url'),
+      expires_at: expiresAt.toISOString(),
+    });
+}
+
+export async function loginStudentWithBiometrics(
+  request: Request,
+  response: Response,
+): Promise<void> {
+  const input = parseStudentBiometricLoginInput(request.body);
+  if (!input) {
+    respondError(
+      response,
+      400,
+      'INVALID_REQUEST',
+      'The biometric sign-in request is invalid.',
+    );
+    return;
+  }
+
+  const challengeBytes = Buffer.from(input.challenge, 'base64url');
+  const challengeHash = createHash('sha256').update(challengeBytes).digest();
+  const client = await pool.connect();
+  let transactionOpen = false;
+  let releaseError: Error | undefined;
+
+  try {
+    await client.query('BEGIN');
+    transactionOpen = true;
+    const result = await client.query<{
+      challenge_hash: Buffer;
+      device_id: string;
+      matricule_number: string;
+      public_key_pem: string;
+      fullname: string;
+      email: string;
+      department_id: string;
+      department_name: string;
+      level: StudentProfile['level'];
+    }>(
+      `SELECT challenge.challenge_hash, device.id::text AS device_id,
+              student.matricule_number, device.public_key_pem,
+              student.fullname, student.email,
+              student.department_id::text AS department_id,
+              department.dept_name AS department_name, student.level
+         FROM devices.student_biometric_login_challenges AS challenge
+         JOIN devices.biometric_devices AS device
+           ON device.id = challenge.device_id
+         JOIN identity.students AS student
+           ON student.matricule_number = device.matricule_number
+         JOIN academic.departments AS department
+           ON department.dept_id = student.department_id
+        WHERE challenge.challenge_id = $1::uuid
+          AND student.matricule_number = $2
+          AND challenge.expires_at > now()
+          AND challenge.consumed_at IS NULL
+          AND device.status = 'ACTIVE'
+        FOR UPDATE OF challenge, device`,
+      [input.challenge_id, input.matricule_number],
+    );
+    const loginChallenge = result.rows[0];
+    if (
+      !loginChallenge ||
+      loginChallenge.challenge_hash.length !== challengeHash.length ||
+      !timingSafeEqual(loginChallenge.challenge_hash, challengeHash)
+    ) {
+      await client.query('ROLLBACK');
+      transactionOpen = false;
+      respondError(
+        response,
+        401,
+        'INVALID_CREDENTIALS',
+        'Biometric sign-in could not be completed. Use your password or try again.',
+      );
+      return;
+    }
+
+    const consumed = await client.query(
+      `UPDATE devices.student_biometric_login_challenges
+          SET consumed_at = now()
+        WHERE challenge_id = $1::uuid
+          AND expires_at > now()
+          AND consumed_at IS NULL
+        RETURNING challenge_id`,
+      [input.challenge_id],
+    );
+    if (consumed.rows.length !== 1) {
+      await client.query('ROLLBACK');
+      transactionOpen = false;
+      respondError(
+        response,
+        401,
+        'INVALID_CREDENTIALS',
+        'Biometric sign-in could not be completed. Use your password or try again.',
+      );
+      return;
+    }
+
+    if (
+      !verifyStudentBiometricLoginProof(loginChallenge.public_key_pem, input)
+    ) {
+      await client.query(
+        `INSERT INTO audit.security_audit_logs
+           (actor_id, actor_type, device_id, event_type, outcome, reason_code,
+            metadata_json)
+         VALUES ($1, 'STUDENT', $2::bigint, 'STUDENT_LOGIN', 'FAILURE',
+                 'INVALID_BIOMETRIC_PROOF',
+                 jsonb_build_object('authentication_method', 'BIOMETRIC_DEVICE_KEY'))`,
+        [loginChallenge.matricule_number, loginChallenge.device_id],
+      );
+      await client.query('COMMIT');
+      transactionOpen = false;
+      respondError(
+        response,
+        401,
+        'INVALID_CREDENTIALS',
+        'Biometric sign-in could not be completed. Use your password or try again.',
+      );
+      return;
+    }
+
+    const { token, expiresIn } = createStudentAccessToken(
+      loginChallenge.matricule_number,
+    );
+    const student: StudentProfile = {
+      matricule_number: loginChallenge.matricule_number,
+      fullname: loginChallenge.fullname,
+      email: loginChallenge.email,
+      department_id: loginChallenge.department_id,
+      department_name: loginChallenge.department_name,
+      level: loginChallenge.level,
+    };
+    await client.query(
+      `INSERT INTO audit.security_audit_logs
+         (actor_id, actor_type, device_id, event_type, outcome, reason_code,
+          metadata_json)
+       VALUES ($1, 'STUDENT', $2::bigint, 'STUDENT_LOGIN', 'SUCCESS',
+               'BIOMETRIC_AUTHENTICATED',
+               jsonb_build_object('authentication_method', 'BIOMETRIC_DEVICE_KEY'))`,
+      [loginChallenge.matricule_number, loginChallenge.device_id],
+    );
+    await client.query('COMMIT');
+    transactionOpen = false;
+
+    response
+      .set('Cache-Control', 'no-store')
+      .status(200)
+      .json({
+        access_token: token,
+        token_type: 'Bearer',
+        expires_in: expiresIn,
+        student,
+      });
+  } catch (error) {
+    if (transactionOpen) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        releaseError =
+          rollbackError instanceof Error
+            ? rollbackError
+            : new Error('Biometric login rollback failed.');
+        throw new AggregateError(
+          [error, rollbackError],
+          'Biometric login failed and could not be rolled back.',
+        );
+      }
+    }
+    throw error;
+  } finally {
+    client.release(releaseError);
+  }
+}
+
 export async function getStudentProfile(
   _request: Request,
   response: Response,
@@ -290,6 +569,102 @@ export async function getStudentProfile(
     return;
   }
   response.status(200).json({ student });
+}
+
+export async function listStudents(
+  request: Request,
+  response: Response,
+): Promise<void> {
+  const principal = getStaffPrincipal(response.locals.staffPrincipal);
+  if (!principal) {
+    respondError(response, 401, 'AUTHENTICATION_REQUIRED', 'A valid staff token is required.');
+    return;
+  }
+  if (principal.role !== 'SUPER_ADMIN') {
+    respondError(response, 403, 'INSUFFICIENT_ROLE', 'SUPER_ADMIN access is required.');
+    return;
+  }
+
+  const limit = parsePaginationValue(request.query.limit, 50, 1, 100);
+  const offset = parsePaginationValue(request.query.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+  if (limit === null || offset === null) {
+    respondError(response, 400, 'INVALID_PAGINATION', 'Pagination parameters are invalid.');
+    return;
+  }
+
+  const page = await listStudentAccounts(limit, offset);
+  response
+    .set('Cache-Control', 'no-store')
+    .status(200)
+    .json({
+      items: page.items,
+      pagination: { limit, offset, has_more: page.has_more },
+    });
+}
+
+export async function getStudent(
+  request: Request,
+  response: Response,
+): Promise<void> {
+  const principal = getStaffPrincipal(response.locals.staffPrincipal);
+  if (!principal) {
+    respondError(response, 401, 'AUTHENTICATION_REQUIRED', 'A valid staff token is required.');
+    return;
+  }
+  if (principal.role !== 'SUPER_ADMIN') {
+    respondError(response, 403, 'INSUFFICIENT_ROLE', 'SUPER_ADMIN access is required.');
+    return;
+  }
+
+  const matriculeNumber = parseStudentMatricule(request.params.matricule_number);
+  if (!matriculeNumber) {
+    respondError(response, 400, 'INVALID_MATRICULE', 'The student matricule is invalid.');
+    return;
+  }
+
+  const student = await findStudentAdminSummary(matriculeNumber);
+  if (!student) {
+    respondError(response, 404, 'STUDENT_NOT_FOUND', 'The student account was not found.');
+    return;
+  }
+  response
+    .set('Cache-Control', 'no-store')
+    .status(200)
+    .json({ student });
+}
+
+export async function deleteStudent(
+  request: Request,
+  response: Response,
+): Promise<void> {
+  const principal = getStaffPrincipal(response.locals.staffPrincipal);
+  if (!principal) {
+    respondError(response, 401, 'AUTHENTICATION_REQUIRED', 'A valid staff token is required.');
+    return;
+  }
+  if (principal.role !== 'SUPER_ADMIN') {
+    respondError(response, 403, 'INSUFFICIENT_ROLE', 'SUPER_ADMIN access is required.');
+    return;
+  }
+
+  const matriculeNumber = parseStudentMatricule(request.params.matricule_number);
+  if (!matriculeNumber) {
+    respondError(response, 400, 'INVALID_MATRICULE', 'The student matricule is invalid.');
+    return;
+  }
+
+  const student = await deleteStudentAccountRecord(
+    matriculeNumber,
+    principal.staff_id,
+  );
+  if (!student) {
+    respondError(response, 404, 'STUDENT_NOT_FOUND', 'The student account was not found.');
+    return;
+  }
+  response
+    .set('Cache-Control', 'no-store')
+    .status(200)
+    .json({ student });
 }
 
 export async function loginStaff(request: Request, response: Response): Promise<void> {

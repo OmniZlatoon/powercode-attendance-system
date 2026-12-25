@@ -398,60 +398,80 @@ export async function verifyAndroidKeyAttestation(input: {
   publicKeyDer: Buffer;
   attestationObject: string;
 }): Promise<VerifiedDeviceAttestation> {
-  const configuration = parseAndroidConfiguration();
-  const certificateDer = parseAttestationChain(input.attestationObject);
-  const chain = parseCertificateChain(certificateDer, configuration.trustRoots);
-  const leaf = chain[0];
-  if (
-    leaf.publicKey.asymmetricKeyType !== 'ec' ||
-    !Buffer.from(leaf.publicKey.export({ format: 'der', type: 'spki' })).equals(input.publicKeyDer)
-  ) {
-    throw new DeviceAttestationInvalidError();
-  }
-
-  const attestationCertificate = [...chain].reverse().find((certificate) =>
-    readCertificateExtensions(certificate.raw).has(ANDROID_KEY_ATTESTATION_OID),
-  );
-  if (!attestationCertificate) throw new DeviceAttestationInvalidError();
-  const attestationExtensions = readCertificateExtensions(attestationCertificate.raw);
-  if (
-    !Buffer.from(
-      attestationCertificate.publicKey.export({ format: 'der', type: 'spki' }),
-    ).equals(input.publicKeyDer)
-  ) {
-    throw new DeviceAttestationInvalidError();
-  }
-  const descriptionDer = attestationExtensions.get(ANDROID_KEY_ATTESTATION_OID);
-  if (!descriptionDer) throw new DeviceAttestationInvalidError();
-  const description = parseKeyDescription(descriptionDer);
-  const securityLevel = assertAndroidKeyProperties(
-    description,
-    input.challenge,
-    input.publicKeyDer,
-    input.keyId,
-    configuration,
-  );
-
-  const statusList = await getAndroidStatusList();
-  for (const certificate of chain) {
+  let verificationStage = 'configuration';
+  try {
+    const configuration = parseAndroidConfiguration();
+    verificationStage = 'attestation-object';
+    const certificateDer = parseAttestationChain(input.attestationObject);
+    verificationStage = 'certificate-chain';
+    const chain = parseCertificateChain(certificateDer, configuration.trustRoots);
+    const leaf = chain[0];
+    verificationStage = 'public-key';
     if (
-      serialStatusKeys(certificate).some((serial) => {
-        const status = statusList.entries[serial]?.status;
-        return status !== undefined && status !== 'VALID' && status !== 'GOOD';
-      })
+      leaf.publicKey.asymmetricKeyType !== 'ec' ||
+      !Buffer.from(leaf.publicKey.export({ format: 'der', type: 'spki' })).equals(input.publicKeyDer)
     ) {
       throw new DeviceAttestationInvalidError();
     }
-  }
 
-  return {
-    security_level: securityLevel,
-    attestation_key_id: null,
-    attestation_public_key_pem: null,
-    evidence_sha256: createHash('sha256')
-      .update(input.attestationObject)
-      .digest(),
-  };
+    verificationStage = 'attestation-extension';
+    const attestationCertificate = [...chain].reverse().find((certificate) =>
+      readCertificateExtensions(certificate.raw).has(ANDROID_KEY_ATTESTATION_OID),
+    );
+    if (!attestationCertificate) throw new DeviceAttestationInvalidError();
+    const attestationExtensions = readCertificateExtensions(attestationCertificate.raw);
+    if (
+      !Buffer.from(
+        attestationCertificate.publicKey.export({ format: 'der', type: 'spki' }),
+      ).equals(input.publicKeyDer)
+    ) {
+      throw new DeviceAttestationInvalidError();
+    }
+    const descriptionDer = attestationExtensions.get(ANDROID_KEY_ATTESTATION_OID);
+    if (!descriptionDer) throw new DeviceAttestationInvalidError();
+    verificationStage = 'key-description';
+    const description = parseKeyDescription(descriptionDer);
+    verificationStage = 'key-properties';
+    const securityLevel = assertAndroidKeyProperties(
+      description,
+      input.challenge,
+      input.publicKeyDer,
+      input.keyId,
+      configuration,
+    );
+
+    verificationStage = 'status-list';
+    const statusList = await getAndroidStatusList();
+    verificationStage = 'certificate-status';
+    for (const certificate of chain) {
+      if (
+        serialStatusKeys(certificate).some((serial) => {
+          const status = statusList.entries[serial]?.status;
+          return status !== undefined && status !== 'VALID' && status !== 'GOOD';
+        })
+      ) {
+        throw new DeviceAttestationInvalidError();
+      }
+    }
+
+    return {
+      security_level: securityLevel,
+      attestation_key_id: null,
+      attestation_public_key_pem: null,
+      evidence_sha256: createHash('sha256')
+        .update(input.attestationObject)
+        .digest(),
+    };
+  } catch (error) {
+    if (error instanceof DeviceAttestationInvalidError) {
+      throw new DeviceAttestationInvalidError(
+        error.diagnosticCode ??
+          `ANDROID_${verificationStage.toUpperCase().replace(/-/g, '_')}_INVALID`,
+        error.diagnosticMetadata,
+      );
+    }
+    throw error;
+  }
 }
 
 export function resetAndroidAttestationStatusCacheForTests(): void {

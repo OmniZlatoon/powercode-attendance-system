@@ -3,6 +3,10 @@ jest.mock('react-native', () => ({
     BiometricAttendance: {
       checkAvailability: jest.fn(),
       registerDevice: jest.fn(),
+      activateDeviceKey: jest.fn(),
+      activateRegisteredDeviceKey: jest.fn(),
+      signAttendance: jest.fn(),
+      signBiometricLogin: jest.fn(),
     },
   },
   Platform: {
@@ -12,8 +16,12 @@ jest.mock('react-native', () => ({
 
 import { NativeModules } from 'react-native';
 import {
+  activateDeviceKey,
+  activateRegisteredDeviceKey,
   checkBiometricAvailability,
   registerDevice,
+  signAttendance,
+  signBiometricLogin,
 } from './biometricAttendance';
 
 const nativeCheckAvailability = jest.mocked(
@@ -22,10 +30,26 @@ const nativeCheckAvailability = jest.mocked(
 const nativeRegisterDevice = jest.mocked(
   NativeModules.BiometricAttendance.registerDevice,
 );
+const nativeActivateDeviceKey = jest.mocked(
+  NativeModules.BiometricAttendance.activateDeviceKey,
+);
+const nativeActivateRegisteredDeviceKey = jest.mocked(
+  NativeModules.BiometricAttendance.activateRegisteredDeviceKey,
+);
+const nativeSignAttendance = jest.mocked(
+  NativeModules.BiometricAttendance.signAttendance,
+);
+const nativeSignBiometricLogin = jest.mocked(
+  NativeModules.BiometricAttendance.signBiometricLogin,
+);
 
 beforeEach(() => {
   nativeCheckAvailability.mockReset();
   nativeRegisterDevice.mockReset();
+  nativeActivateDeviceKey.mockReset();
+  nativeActivateRegisteredDeviceKey.mockReset();
+  nativeSignAttendance.mockReset();
+  nativeSignBiometricLogin.mockReset();
 });
 
 test('returns the native strong-biometric availability result', async () => {
@@ -90,7 +114,9 @@ test('preserves biometric availability with a native binary without registerDevi
       available: true,
       reason: 'available',
     });
-    await expect(registerDevice()).rejects.toThrow(
+    await expect(
+      registerDevice('c3c6b96f-1969-4dfb-90cc-dedbe185ff56', 'A'.repeat(43)),
+    ).rejects.toThrow(
       'The native biometric device-registration module is not installed.',
     );
   } finally {
@@ -98,29 +124,37 @@ test('preserves biometric availability with a native binary without registerDevi
   }
 });
 
-test('returns only validated public-key registration metadata', async () => {
+test('returns only validated public-key and biometric proof metadata', async () => {
   const registration = {
     algorithm: 'ECDSA_P256',
     keyId: 'a'.repeat(64),
     publicKey: 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE',
     publicKeyFormat: 'SPKI_DER_BASE64',
-    securityLevel: 'TEE',
+    proofSignature: 'A'.repeat(96),
   };
   nativeRegisterDevice.mockResolvedValue(registration);
 
-  await expect(registerDevice()).resolves.toEqual(registration);
+  await expect(
+    registerDevice('c3c6b96f-1969-4dfb-90cc-dedbe185ff56', 'A'.repeat(43)),
+  ).resolves.toEqual(registration);
+  expect(nativeRegisterDevice).toHaveBeenCalledWith(
+    'c3c6b96f-1969-4dfb-90cc-dedbe185ff56',
+    'A'.repeat(43),
+  );
 });
 
-test('rejects device-key metadata with unknown algorithms or security levels', async () => {
+test('rejects device-key metadata without a valid proof signature', async () => {
   nativeRegisterDevice.mockResolvedValue({
-    algorithm: 'RSA',
-    keyId: 'not-a-key-id',
-    publicKey: 'private-key-material',
-    publicKeyFormat: 'unknown',
-    securityLevel: 'SOFTWARE',
+    algorithm: 'ECDSA_P256',
+    keyId: 'a'.repeat(64),
+    publicKey: 'public-key',
+    publicKeyFormat: 'SPKI_DER_BASE64',
+    proofSignature: 'bad signature',
   });
 
-  await expect(registerDevice()).rejects.toThrow(
+  await expect(
+    registerDevice('c3c6b96f-1969-4dfb-90cc-dedbe185ff56', 'A'.repeat(43)),
+  ).rejects.toThrow(
     'The native biometric module returned invalid device-key metadata.',
   );
 });
@@ -131,7 +165,9 @@ test('maps invalidation failures to an actionable message without exposing nativ
     message: 'internal keystore detail',
   });
 
-  await expect(registerDevice()).rejects.toMatchObject({
+  await expect(
+    registerDevice('c3c6b96f-1969-4dfb-90cc-dedbe185ff56', 'A'.repeat(43)),
+  ).rejects.toMatchObject({
     name: 'BiometricDeviceError',
     code: 'BIOMETRIC_ENROLLMENT_INVALIDATION_UNSUPPORTED',
     message: 'This device cannot invalidate its key when biometrics change. Use a compatible device.',
@@ -141,9 +177,100 @@ test('maps invalidation failures to an actionable message without exposing nativ
 test('maps unknown native failures to a generic safe error', async () => {
   nativeRegisterDevice.mockRejectedValue(new Error('private exception detail'));
 
-  await expect(registerDevice()).rejects.toMatchObject({
+  await expect(
+    registerDevice('c3c6b96f-1969-4dfb-90cc-dedbe185ff56', 'A'.repeat(43)),
+  ).rejects.toMatchObject({
     name: 'BiometricDeviceError',
     code: 'BIOMETRIC_OPERATION_FAILED',
     message: 'The biometric operation failed. Try again.',
+  });
+});
+
+test('activates only a server-registered Android key by its challenge ID', async () => {
+  await expect(
+    activateDeviceKey(
+      'c3c6b96f-1969-4dfb-90cc-dedbe185ff56',
+      'LMUI-26-0001',
+    ),
+  ).resolves.toBeUndefined();
+  expect(nativeActivateDeviceKey).toHaveBeenCalledWith(
+    'c3c6b96f-1969-4dfb-90cc-dedbe185ff56',
+    'LMUI-26-0001',
+  );
+});
+
+test('repairs the active alias only for the server-registered key ID', async () => {
+  await expect(
+    activateRegisteredDeviceKey('LMUI-26-0001', 'a'.repeat(64)),
+  ).resolves.toBeUndefined();
+  expect(nativeActivateRegisteredDeviceKey).toHaveBeenCalledWith(
+    'LMUI-26-0001',
+    'a'.repeat(64),
+  );
+});
+
+test('returns a signature only after the native biometric signing operation', async () => {
+  nativeSignAttendance.mockResolvedValue({ signature: 'A'.repeat(96) });
+
+  await expect(
+    signAttendance('attendance-transcript', 'LMUI-26-0001'),
+  ).resolves.toEqual({ signature: 'A'.repeat(96) });
+  expect(nativeSignAttendance).toHaveBeenCalledWith(
+    'attendance-transcript',
+    'LMUI-26-0001',
+  );
+});
+
+test('rejects invalid signature responses from native code', async () => {
+  nativeSignAttendance.mockResolvedValue({ signature: 'not-a-signature' });
+
+  await expect(
+    signAttendance('attendance-transcript', 'LMUI-26-0001'),
+  ).rejects.toThrow(
+    'The native biometric module returned an invalid signature.',
+  );
+});
+
+test('returns a server-challenge signature from biometric-only native login', async () => {
+  nativeSignBiometricLogin.mockResolvedValue({
+    signature: 'A'.repeat(96),
+    keyId: 'a'.repeat(64),
+  });
+
+  await expect(
+    signBiometricLogin(
+      'powercode-attendance:student-biometric-login:v1\nchallenge',
+      'LMUI-26-0001',
+    ),
+  ).resolves.toEqual({
+    signature: 'A'.repeat(96),
+    keyId: 'a'.repeat(64),
+  });
+  expect(nativeSignBiometricLogin).toHaveBeenCalledWith(
+    'powercode-attendance:student-biometric-login:v1\nchallenge',
+    'LMUI-26-0001',
+  );
+});
+
+test('rejects a biometric login result without its public-key identifier', async () => {
+  nativeSignBiometricLogin.mockResolvedValue({ signature: 'A'.repeat(96) });
+
+  await expect(
+    signBiometricLogin('biometric-login-transcript', 'LMUI-26-0001'),
+  ).rejects.toThrow(
+    'The native biometric module returned an invalid signature.',
+  );
+});
+
+test('explains when no local registered key can sign a biometric login', async () => {
+  nativeSignBiometricLogin.mockRejectedValue({ code: 'KEY_NOT_AVAILABLE' });
+
+  await expect(
+    signBiometricLogin('biometric-login-transcript', 'LMUI-26-0001'),
+  ).rejects.toMatchObject({
+    name: 'BiometricDeviceError',
+    code: 'KEY_NOT_AVAILABLE',
+    message:
+      'The registered biometric key could not be matched on this phone. Sign in with your password once to restore the device key, or contact support.',
   });
 });

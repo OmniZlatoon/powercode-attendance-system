@@ -9,8 +9,7 @@ export interface DeviceRegistrationInput {
   key_id: string;
   public_key_format: 'SPKI_DER_BASE64';
   public_key: string;
-  attestation_key_id?: string;
-  attestation_object: string;
+  proof_signature: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -25,8 +24,7 @@ export function parseDeviceRegistrationInput(value: unknown): DeviceRegistration
     'key_id',
     'public_key_format',
     'public_key',
-    'attestation_key_id',
-    'attestation_object',
+    'proof_signature',
   ];
   if (
     !isRecord(value) ||
@@ -47,13 +45,12 @@ export function parseDeviceRegistrationInput(value: unknown): DeviceRegistration
     ) ||
     value.public_key.length < 1 ||
     value.public_key.length > 8192 ||
-    (value.platform === 'IOS' &&
-      (typeof value.attestation_key_id !== 'string' ||
-        !/^[A-Za-z0-9_-]{43}$/.test(value.attestation_key_id))) ||
-    (value.platform === 'ANDROID' && 'attestation_key_id' in value) ||
-    typeof value.attestation_object !== 'string' ||
-    !/^[A-Za-z0-9_-]+$/.test(value.attestation_object) ||
-    value.attestation_object.length > 87_384
+    typeof value.proof_signature !== 'string' ||
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
+      value.proof_signature,
+    ) ||
+    value.proof_signature.length < 12 ||
+    value.proof_signature.length > 128
   ) {
     throw new HttpError(
       400,
@@ -65,6 +62,7 @@ export function parseDeviceRegistrationInput(value: unknown): DeviceRegistration
   let publicKey: ReturnType<typeof createPublicKey>;
   let publicKeyDer: Buffer;
   let challenge: Buffer;
+  let proofSignature: Buffer;
   try {
     challenge = decodeCanonicalBase64Url(value.challenge);
     if (challenge.length !== 32) throw new Error('Invalid challenge length.');
@@ -77,6 +75,10 @@ export function parseDeviceRegistrationInput(value: unknown): DeviceRegistration
       format: 'der',
       type: 'spki',
     });
+    proofSignature = Buffer.from(value.proof_signature, 'base64');
+    if (proofSignature.toString('base64') !== value.proof_signature) {
+      throw new Error('Proof signature base64 is not canonical.');
+    }
   } catch {
     throw new HttpError(
       400,
@@ -104,9 +106,6 @@ export function parseDeviceRegistrationInput(value: unknown): DeviceRegistration
     key_id: value.key_id,
     public_key_format: value.public_key_format,
     public_key: value.public_key,
-    ...(typeof value.attestation_key_id === 'string'
-      ? { attestation_key_id: value.attestation_key_id }
-      : {}),
-    attestation_object: value.attestation_object,
+    proof_signature: proofSignature.toString('base64'),
   };
 }

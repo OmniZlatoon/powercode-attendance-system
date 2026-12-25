@@ -15,8 +15,10 @@ describe('device OpenAPI contract', () => {
 
     expect(response.status).toBe(200);
     expect(response.body.paths).toHaveProperty('/biometric/devices/challenge');
+    expect(response.body.paths).toHaveProperty('/biometric/devices/me');
     expect(response.body.paths).toHaveProperty('/biometric/devices');
     expect(response.body.paths).toHaveProperty('/biometric/devices/{id}');
+    expect(response.body.paths['/biometric/devices'].get).toBeDefined();
   });
 
   it('defines student access for challenge and registration', async () => {
@@ -28,14 +30,23 @@ describe('device OpenAPI contract', () => {
     expect(response.body.paths['/biometric/devices'].post['x-required-access']).toBe(
       'STUDENT',
     );
+    expect(response.body.paths['/biometric/devices/me'].get['x-required-access']).toBe(
+      'STUDENT',
+    );
   });
 
   it('defines administrator access for device revocation', async () => {
     const response = await request(app).get('/api/openapi.json');
 
+    expect(response.body.paths['/biometric/devices'].get['x-required-access']).toBe(
+      'SUPER_ADMIN',
+    );
     expect(response.body.paths['/biometric/devices/{id}'].delete['x-required-access']).toBe(
       'ADMIN_OR_SUPER_ADMIN',
     );
+    expect(
+      response.body.paths['/biometric/devices/{id}'].delete.description,
+    ).toContain('Physically deletes the device binding');
   });
 
   it('documents implemented device operations', async () => {
@@ -46,6 +57,9 @@ describe('device OpenAPI contract', () => {
     ).toBe('implemented');
     expect(
       response.body.paths['/biometric/devices'].post['x-implementation-status'],
+    ).toBe('implemented');
+    expect(
+      response.body.paths['/biometric/devices'].get['x-implementation-status'],
     ).toBe('implemented');
     expect(
       response.body.paths['/biometric/devices/{id}'].delete['x-implementation-status'],

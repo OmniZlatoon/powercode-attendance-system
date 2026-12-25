@@ -8,8 +8,17 @@ export class DeviceAttestationConfigurationError extends Error {
   }
 }
 
+export interface DeviceAttestationDiagnosticMetadata {
+  certificateIndex?: number;
+  certificateValidTo?: string;
+  isPresentedChainTail?: boolean;
+}
+
 export class DeviceAttestationInvalidError extends Error {
-  constructor() {
+  constructor(
+    readonly diagnosticCode?: string,
+    readonly diagnosticMetadata?: DeviceAttestationDiagnosticMetadata,
+  ) {
     super('Device attestation evidence is invalid.');
     this.name = 'DeviceAttestationInvalidError';
   }
@@ -163,24 +172,35 @@ export function parseCertificateChain(
     certificateDer.length > 8 ||
     trustRoots.length < 1
   ) {
-    throw new DeviceAttestationInvalidError();
+    throw new DeviceAttestationInvalidError('ANDROID_CHAIN_INPUT_INVALID');
   }
 
   let chain: X509Certificate[];
   try {
     chain = certificateDer.map((certificate) => new X509Certificate(certificate));
   } catch {
-    throw new DeviceAttestationInvalidError();
+    throw new DeviceAttestationInvalidError('ANDROID_CERTIFICATE_PARSE_FAILED');
   }
 
   const fingerprints = new Set<string>();
-  for (const certificate of chain) {
-    if (
-      fingerprints.has(certificate.fingerprint256) ||
-      Date.parse(certificate.validFrom) > Date.now() ||
-      Date.parse(certificate.validTo) < Date.now()
-    ) {
-      throw new DeviceAttestationInvalidError();
+  for (const [certificateIndex, certificate] of chain.entries()) {
+    if (fingerprints.has(certificate.fingerprint256)) {
+      throw new DeviceAttestationInvalidError('ANDROID_CERTIFICATE_DUPLICATE');
+    }
+    if (Date.parse(certificate.validFrom) > Date.now()) {
+      throw new DeviceAttestationInvalidError(
+        'ANDROID_CERTIFICATE_NOT_YET_VALID',
+      );
+    }
+    if (Date.parse(certificate.validTo) < Date.now()) {
+      throw new DeviceAttestationInvalidError(
+        'ANDROID_CERTIFICATE_EXPIRED',
+        {
+          certificateIndex,
+          certificateValidTo: certificate.validTo,
+          isPresentedChainTail: certificateIndex === chain.length - 1,
+        },
+      );
     }
     fingerprints.add(certificate.fingerprint256);
   }
@@ -208,7 +228,7 @@ export function parseCertificateChain(
     Date.parse(root.validFrom) > Date.now() ||
     Date.parse(root.validTo) < Date.now()
   ) {
-    throw new DeviceAttestationInvalidError();
+    throw new DeviceAttestationInvalidError('ANDROID_CHAIN_UNTRUSTED_ROOT');
   }
   if (!includedRoot) chain = [...chain, root];
 
@@ -225,15 +245,19 @@ export function parseCertificateChain(
       validSignature = false;
     }
     if (!validSignature) {
-      throw new DeviceAttestationInvalidError();
+      throw new DeviceAttestationInvalidError('ANDROID_CHAIN_SIGNATURE_INVALID');
     }
   }
   try {
-    if (!root.verify(root.publicKey)) throw new DeviceAttestationInvalidError();
+    if (!root.verify(root.publicKey)) {
+      throw new DeviceAttestationInvalidError('ANDROID_ROOT_SIGNATURE_INVALID');
+    }
   } catch {
-    throw new DeviceAttestationInvalidError();
+    throw new DeviceAttestationInvalidError('ANDROID_ROOT_SIGNATURE_INVALID');
   }
-  if (chain[0].ca) throw new DeviceAttestationInvalidError();
+  if (chain[0].ca) {
+    throw new DeviceAttestationInvalidError('ANDROID_LEAF_CERTIFICATE_IS_CA');
+  }
   return chain;
 }
 

@@ -94,6 +94,8 @@ function createCertificate(input: {
   signingKey: KeyObject;
   serial: number;
   extensions: Buffer[];
+  notBefore?: string;
+  notAfter?: string;
 }): Buffer {
   const tbsCertificate = sequence(
     explicit(0, integer(2)),
@@ -101,8 +103,14 @@ function createCertificate(input: {
     ECDSA_SHA256,
     input.issuer,
     sequence(
-      tlv(0x18, Buffer.from('20200101000000Z', 'ascii')),
-      tlv(0x18, Buffer.from('20400101000000Z', 'ascii')),
+      tlv(
+        0x18,
+        Buffer.from(input.notBefore ?? '20200101000000Z', 'ascii'),
+      ),
+      tlv(
+        0x18,
+        Buffer.from(input.notAfter ?? '20400101000000Z', 'ascii'),
+      ),
     ),
     input.subject,
     input.subjectPublicKeyInfo,
@@ -142,6 +150,8 @@ export function createSignedTestCertificate(input: {
   publicKeyDer: Buffer;
   serial: number;
   extensions: Buffer[];
+  notBefore?: string;
+  notAfter?: string;
 }): Buffer {
   const subject = name(`PowerCode attestation test leaf ${input.serial}`);
   return createCertificate({
@@ -151,6 +161,8 @@ export function createSignedTestCertificate(input: {
     signingKey: input.root.pair.privateKey,
     serial: input.serial,
     extensions: input.extensions,
+    notBefore: input.notBefore,
+    notAfter: input.notAfter,
   });
 }
 
@@ -192,6 +204,12 @@ export function makeAndroidKeyDescription(input: {
     softwareEnforced,
     hardwareEnforced,
   );
+}
+
+export function makeAndroidKeyAttestationExtension(
+  keyDescription: Buffer,
+): Buffer {
+  return extension('1.3.6.1.4.1.11129.2.1.17', keyDescription);
 }
 
 export function encodeAttestationObject(value: unknown): string {

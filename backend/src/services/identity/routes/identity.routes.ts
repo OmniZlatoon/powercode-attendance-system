@@ -1,9 +1,14 @@
 import { Router } from 'express';
 import {
   createStaff,
+  createStudentBiometricLoginChallenge,
+  deleteStudent,
+  getStudent,
   getStudentProfile,
   handleIdentityRequest,
+  listStudents,
   loginStudent,
+  loginStudentWithBiometrics,
   loginStaff,
   registerStudent,
 } from '../controllers/identity.controller';
@@ -14,7 +19,26 @@ export const identityRoutes = Router();
 
 identityRoutes.post('/auth/student/register', registerStudent);
 identityRoutes.post('/auth/student/login', loginStudent);
+identityRoutes.post(
+  '/auth/student/biometric/challenge',
+  createStudentBiometricLoginChallenge,
+);
+identityRoutes.post(
+  '/auth/student/biometric/login',
+  loginStudentWithBiometrics,
+);
 identityRoutes.get('/auth/student/me', requireStudent, getStudentProfile);
+identityRoutes.get('/students', requireStaffRoles('SUPER_ADMIN'), listStudents);
+identityRoutes.get(
+  '/students/:matricule_number',
+  requireStaffRoles('SUPER_ADMIN'),
+  getStudent,
+);
+identityRoutes.delete(
+  '/students/:matricule_number',
+  requireStaffRoles('SUPER_ADMIN'),
+  deleteStudent,
+);
 identityRoutes.post('/auth/login', loginStaff);
 identityRoutes.get('/staff', requireStaffRoles('SUPER_ADMIN'), handleIdentityRequest);
 identityRoutes.post('/staff', requireStaffRoles('ADMIN', 'SUPER_ADMIN'), createStaff);

@@ -4,6 +4,7 @@ import {
   loginStudent,
   type StudentProfile,
 } from '../services/api';
+import { loginStudentBiometrically } from '../services/biometric-login';
 import { useAuthStore } from './authStore';
 
 jest.mock('react-native-keychain', () => ({
@@ -26,6 +27,10 @@ jest.mock('../services/api', () => ({
   loginStudent: jest.fn(),
 }));
 
+jest.mock('../services/biometric-login', () => ({
+  loginStudentBiometrically: jest.fn(),
+}));
+
 const profile: StudentProfile = {
   matricule_number: 'LMUI-26-0001',
   fullname: 'Student Example',
@@ -40,6 +45,7 @@ const setCredentials = jest.mocked(Keychain.setGenericPassword);
 const resetCredentials = jest.mocked(Keychain.resetGenericPassword);
 const getProfile = jest.mocked(getStudentProfile);
 const login = jest.mocked(loginStudent);
+const biometricLogin = jest.mocked(loginStudentBiometrically);
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -78,6 +84,69 @@ describe('student auth state', () => {
     expect(useAuthStore.getState()).toMatchObject({
       status: 'authenticated',
       accessToken: 'signed-token',
+      student: profile,
+    });
+  });
+
+  it('persists an already authenticated session without making a second login request', async () => {
+    const session = {
+      access_token: 'enrollment-token',
+      token_type: 'Bearer' as const,
+      expires_in: 900,
+      student: profile,
+    };
+    setCredentials.mockResolvedValue({
+      service: 'com.powercode.attendance.student-session',
+      storage: Keychain.STORAGE_TYPE.AES_GCM_NO_AUTH,
+    });
+
+    await useAuthStore.getState().signInWithSession(session);
+
+    expect(login).not.toHaveBeenCalled();
+    expect(setCredentials).toHaveBeenCalledWith(
+      profile.matricule_number,
+      'enrollment-token',
+      expect.objectContaining({
+        service: 'com.powercode.attendance.student-session',
+        accessible: 'local-only',
+      }),
+    );
+    expect(useAuthStore.getState()).toMatchObject({
+      status: 'authenticated',
+      accessToken: 'enrollment-token',
+      student: profile,
+    });
+  });
+
+  it('saves the biometric-authenticated session before setting authenticated state', async () => {
+    biometricLogin.mockResolvedValue({
+      access_token: 'biometric-token',
+      token_type: 'Bearer',
+      expires_in: 900,
+      student: profile,
+    });
+    setCredentials.mockResolvedValue({
+      service: 'com.powercode.attendance.student-session',
+      storage: Keychain.STORAGE_TYPE.AES_GCM_NO_AUTH,
+    });
+
+    await useAuthStore
+      .getState()
+      .signInWithBiometrics(profile.matricule_number);
+
+    expect(biometricLogin).toHaveBeenCalledWith(profile.matricule_number);
+    expect(login).not.toHaveBeenCalled();
+    expect(setCredentials).toHaveBeenCalledWith(
+      profile.matricule_number,
+      'biometric-token',
+      expect.objectContaining({
+        service: 'com.powercode.attendance.student-session',
+        accessible: 'local-only',
+      }),
+    );
+    expect(useAuthStore.getState()).toMatchObject({
+      status: 'authenticated',
+      accessToken: 'biometric-token',
       student: profile,
     });
   });
