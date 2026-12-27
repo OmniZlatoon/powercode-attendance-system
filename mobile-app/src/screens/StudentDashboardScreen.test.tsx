@@ -45,7 +45,10 @@ jest.mock('react-native-vision-camera', () => ({
 
 // The live camera is native-only; tests drive its `onScanned` callback.
 const mockCameraProps: {
-  current: null | { onScanned: (value: string) => void };
+  current: null | {
+    onScanned: (value: string) => void;
+    onError: (error: Error) => void;
+  };
 } = {
   current: null,
 };
@@ -54,6 +57,7 @@ jest.mock('./dashboard/QrCameraView', () => {
   const Native = require('react-native');
   return function MockQrCameraView(props: {
     onScanned: (value: string) => void;
+    onError: (error: Error) => void;
   }) {
     mockCameraProps.current = props;
     return ReactRuntime.createElement(Native.View, { testID: 'qr-camera' });
@@ -437,4 +441,19 @@ it('uses Material Icons and changes tabs when the horizontal pager is swiped', a
       .findByProps({ testID: 'dashboard-tab-scan' })
       .findByType(MaterialIcons).props.color,
   ).toBe(colors.primaryText);
+});
+
+it('closes the camera and explains a native camera failure', async () => {
+  const renderer = await renderDashboard();
+  await press(renderer, 'scan-start');
+  await ReactTestRenderer.act(async () => {
+    mockCameraProps.current!.onError(
+      new Error('No default back Camera found!'),
+    );
+  });
+  expect(countHost(renderer, 'qr-camera')).toBe(0);
+  expect(visibleText(renderer)).toContain(
+    'This phone has no back camera available for scanning.',
+  );
+  expect(mockRunCheckIn).not.toHaveBeenCalled();
 });

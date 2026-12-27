@@ -11,6 +11,13 @@ that affect development, builds, or app behavior.
   code using `react-native-vision-camera-barcode-scanner` 5.2.5, because the
   VisionCamera 5 core cannot scan QR codes on Android. A native rebuild is
   required.
+- Fix "No Camera device available!" when opening the scanner. The plugin's
+  `<CodeScanner>` view threw on any render where VisionCamera's camera list
+  had not loaded yet, which is always the case on its first render. The app
+  now passes the `'back'` position to `<Camera>` with the plugin's scanner
+  output, so the native session picks the camera; a real camera failure shows
+  a message instead of crashing. The scanner output is also built from a
+  constant format list, so re-renders no longer reconfigure the camera.
 - Check-in runs the QR code through the server challenge (aborted after
   3 seconds), a biometric signature over the nonce, and verification, then
   shows the server's verdict: present, recorded for review (with the reason),

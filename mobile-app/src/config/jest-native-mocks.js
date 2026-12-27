@@ -4,6 +4,7 @@
 // drive behavior.
 
 jest.mock('react-native-vision-camera', () => ({
+  Camera: () => null,
   useCameraPermission: () => ({
     status: 'not-determined',
     hasPermission: false,
@@ -13,7 +14,7 @@ jest.mock('react-native-vision-camera', () => ({
 }));
 
 jest.mock('react-native-vision-camera-barcode-scanner', () => ({
-  CodeScanner: () => null,
+  useBarcodeScannerOutput: () => ({}),
 }));
 
 jest.mock('react-native-geolocation-service', () => ({

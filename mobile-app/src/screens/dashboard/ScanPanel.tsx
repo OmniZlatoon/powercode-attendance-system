@@ -50,6 +50,21 @@ function isForeground(
   return state !== 'background' && state !== 'inactive';
 }
 
+/** Turns a native camera failure into something a student can act on. */
+export function cameraErrorMessage(error: unknown): string {
+  const detail = error instanceof Error ? error.message : '';
+  if (/no .*camera|camera .*not found|no default/i.test(detail)) {
+    return 'This phone has no back camera available for scanning.';
+  }
+  if (/in use|max_cameras|camera_in_use|busy/i.test(detail)) {
+    return 'The camera is being used by another app. Close it and try again.';
+  }
+  if (/permission/i.test(detail)) {
+    return 'Camera access is off. Allow it in Settings, then try again.';
+  }
+  return 'The camera could not start. Try again.';
+}
+
 function useAppIsActive(): boolean {
   const [active, setActive] = useState(isForeground(AppState.currentState));
   useEffect(() => {
@@ -142,7 +157,7 @@ export default function ScanPanel({
 
   const handleCameraError = useCallback((error: Error) => {
     if (!mounted.current) return;
-    setCameraError(error.message || 'The camera stopped unexpectedly.');
+    setCameraError(cameraErrorMessage(error));
     setPhase({ name: 'idle' });
   }, []);
 
