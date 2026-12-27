@@ -1,15 +1,10 @@
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { vi } from 'vitest';
 
-export const testBaselineJson = JSON.stringify({
-  networks: [
-    {
-      ssid: 'Test Campus',
-      bssids: ['02:11:22:33:44:55'],
-      cidrs: ['192.0.2.0/24'],
-    },
-  ],
-});
+/** Rows of `campus.wifi_configs` linked to the test session's hall. */
+export const testCampusNetworkRows = [
+  { ssid: 'Test Campus', bssids: ['02:11:22:33:44:55'], cidrs: ['192.0.2.0/24'] },
+];
 
 export const campusWifi = {
   connected: true,
@@ -17,17 +12,18 @@ export const campusWifi = {
   bssid: '02:11:22:33:44:55',
 };
 
-/** A GPS fix at the session's room coordinates with a tight accuracy circle. */
+/** A GPS fix at the session's hall centre. */
 export const insideGps = { latitude: 4.1558, longitude: 9.2312, accuracyM: 5 };
-/** Roughly 1 km north of the room; conclusively outside a 30-50 m fence. */
+/** Roughly 1 km north of the hall; outside any allowed radius. */
 export const outsideGps = { latitude: 4.1648, longitude: 9.2312, accuracyM: 5 };
 
 export const openSession = {
   status: 'OPEN',
   room_lat: 4.1558,
   room_lng: 9.2312,
-  geofence_radius_m: 40,
-  wifi_subnet: '192.0.2.0/24',
+  geofence_radius_m: 13,
+  wifi_subnet: null,
+  hall_id: '3',
 };
 
 export function configureTestEnvironment(): void {
@@ -39,7 +35,6 @@ export function configureTestEnvironment(): void {
     privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
   );
   vi.stubEnv('QR_SIGNING_PREVIOUS_PUBLIC_KEYS_JSON', '');
-  vi.stubEnv('CAMPUS_WIFI_BASELINE_JSON', testBaselineJson);
   vi.stubEnv('TRUSTED_PROXY_CIDRS', '');
   vi.stubEnv('TRUST_PROXY', 'false');
 }

@@ -119,7 +119,7 @@ The backend service (backend/) runs as an always-on Node.js 20 LTS Alpine contai
 
 To enforce FR-17 and NFR-04 (0% off-campus sync acceptance), Express must only trust a verified Caddy proxy:
 1. Configure `TRUSTED_PROXY_CIDRS` with only the exact Caddy proxy peer address/range and restrict backend network access so clients cannot connect directly from that range. The backend validates these CIDRs and uses Express's `req.ip`; do not use `app.set('trust proxy', 1)` or trust arbitrary forwarded headers. With no trusted proxy range configured, forwarded headers are ignored.
-2. Campus CIDR Validation (`campusNetworkGate.middleware.ts`): When POST /api/attendance/verify receives a payload with sync_mode = 'OFFLINE_CAMPUS_SYNC', the middleware verifies that `req.ip` falls inside the university's configured `CAMPUS_WIFI_BASELINE_JSON` ranges. Requests from mobile carrier IPs or off-campus home Wi-Fi are
+2. Campus CIDR Validation (`campusNetworkGate.middleware.ts`): When POST /api/attendance/verify receives a payload with sync_mode = 'OFFLINE_CAMPUS_SYNC', the middleware verifies that `req.ip` falls inside the address ranges of an active campus Wi-Fi network stored in `campus.wifi_configs` (managed by ADMIN/SUPER_ADMIN). Requests from mobile carrier IPs or off-campus home Wi-Fi are
 
 rejected immediately and logged in security_audit_logs, keeping the bundle safely queued on the student's phone until they return to campus.
 
@@ -174,7 +174,7 @@ The database runs using the official postgres:16-alpine Docker image inside dock
 Upon first startup, database migrations initialize the six core tables defined in the SRS:
 1. users (storing STUDENT, LECTURER, and ADMIN accounts)
 2. biometric_devices (storing non-sensitive ECDSA P-256 public_key_pem, security_level, and status: ACTIVE, INVALIDATED, REVOKED, UNSUPPORTED)
-3. attendance_sessions (storing room_lat, room_lng, geofence_radius_m calibrated to 30–50m, and wifi_subnet)
+3. attendance_sessions (storing hall_id and a copy of the hall's room_lat, room_lng and geofence_radius_m, 10–50m); lecture halls, campus Wi-Fi networks and their many-to-many links live in the campus schema
 4. authentication_challenges (enforcing atomic single-use consumed_at locks on 32-byte online nonces and qr_token_id values)
 5. attendance_records (enforcing UNIQUE (student_id, session_id) at the database constraint level so duplicate check-ins are impossible)
 6. security_audit_logs (configured as an append-only audit table with database-level permissions blocking UPDATE or DELETE operations)

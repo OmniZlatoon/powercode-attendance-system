@@ -54,11 +54,8 @@ describe('session security requirements', () => {
       .set('authorization', `Bearer ${token}`)
       .send({
         course_id: '400',
+        hall_id: '3',
         staff_id: '1',
-        room_lat: 4.156,
-        room_lng: 9.231,
-        geofence_radius_m: 40,
-        wifi_subnet: '10.20.0.0/16',
       });
 
     expect(response.status).toBe(400);

@@ -1,7 +1,5 @@
 import { pool } from '../../../db/pool';
 import { HttpError } from '../../../middleware/http-error';
-import { isSubnetWithinCampusNetwork } from '../../attendance/models/campus-network.model';
-import type { CampusWifiBaseline } from '../../attendance/models/campus-baseline';
 import type { CreateSessionInput } from '../controllers/session-input';
 
 export type SessionStatus = 'OPEN' | 'CLOSED';
@@ -14,6 +12,8 @@ export interface AttendanceSession {
   room_lng: number;
   geofence_radius_m: number;
   wifi_subnet: string | null;
+  hall_id: string | null;
+  hall_name: string | null;
   status: SessionStatus;
 }
 
@@ -28,19 +28,9 @@ export interface ClosedAttendanceSession {
   closed_at: string;
 }
 
-function isInvalidNetworkInput(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error.code === '22P02' || error.code === '22023')
-  );
-}
-
 export async function createAttendanceSession(
   staffId: string,
   input: CreateSessionInput,
-  baseline: CampusWifiBaseline,
 ): Promise<AttendanceSession> {
   const client = await pool.connect();
   let transactionOpen = false;
@@ -69,44 +59,52 @@ export async function createAttendanceSession(
       );
     }
 
-    let subnetAllowed: boolean;
-    try {
-      subnetAllowed = await isSubnetWithinCampusNetwork(
-        client,
-        input.wifi_subnet,
-        baseline,
-      );
-    } catch (error) {
-      if (!isInvalidNetworkInput(error)) throw error;
-      throw new HttpError(400, 'INVALID_WIFI_SUBNET', 'The Wi-Fi subnet is invalid.');
-    }
-
-    if (!subnetAllowed) {
+    // FOR SHARE keeps the hall from being edited or deactivated while its
+    // values are copied into the session.
+    const hall = await client.query<{
+      hall_name: string;
+      latitude: string;
+      longitude: string;
+      geofence_radius_m: number;
+    }>(
+      `SELECT hall_name, latitude::text, longitude::text, geofence_radius_m
+         FROM campus.lecture_halls
+        WHERE id = $1::bigint
+          AND is_active = TRUE
+        FOR SHARE`,
+      [input.hall_id],
+    );
+    const hallRow = hall.rows[0];
+    if (!hallRow) {
       throw new HttpError(
-        422,
-        'WIFI_SUBNET_OUTSIDE_CAMPUS',
-        'The session Wi-Fi subnet must be contained in an approved campus network.',
+        404,
+        'LECTURE_HALL_NOT_FOUND',
+        'The lecture hall was not found or is not active.',
       );
     }
 
-    const inserted = await client.query<AttendanceSession>(
+    const inserted = await client.query<Omit<AttendanceSession, 'hall_name'>>(
       `INSERT INTO sessions.attendance_sessions
-         (course_id, staff_id, room_lat, room_lng, geofence_radius_m, wifi_subnet, status)
-       VALUES ($1::bigint, $2::bigint, $3::numeric, $4::numeric, $5, $6::cidr, 'OPEN')
+         (course_id, staff_id, hall_id, room_lat, room_lng, geofence_radius_m,
+          wifi_subnet, status)
+       VALUES ($1::bigint, $2::bigint, $3::bigint, $4::numeric, $5::numeric, $6,
+               NULL, 'OPEN')
        RETURNING id::text, course_id::text, staff_id::text,
                  room_lat::float8 AS room_lat, room_lng::float8 AS room_lng,
-                 geofence_radius_m, wifi_subnet::text AS wifi_subnet, status`,
+                 geofence_radius_m, wifi_subnet::text AS wifi_subnet,
+                 hall_id::text AS hall_id, status`,
       [
         input.course_id,
         staffId,
-        input.room_lat,
-        input.room_lng,
-        input.geofence_radius_m,
-        input.wifi_subnet,
+        input.hall_id,
+        hallRow.latitude,
+        hallRow.longitude,
+        hallRow.geofence_radius_m,
       ],
     );
-    const session = inserted.rows[0];
-    if (!session) throw new Error('Session insert returned no row.');
+    const insertedRow = inserted.rows[0];
+    if (!insertedRow) throw new Error('Session insert returned no row.');
+    const session: AttendanceSession = { ...insertedRow, hall_name: hallRow.hall_name };
 
     await client.query('COMMIT');
     transactionOpen = false;

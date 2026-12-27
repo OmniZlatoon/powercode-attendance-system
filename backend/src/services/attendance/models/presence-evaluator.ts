@@ -22,6 +22,9 @@ export interface PresenceDecision {
 }
 
 const EARTH_RADIUS_METERS = 6_371_000;
+/** Allowed geofence radius, set per lecture hall (product decision, 2026-12-27). */
+export const MIN_GEOFENCE_RADIUS_M = 10;
+export const MAX_GEOFENCE_RADIUS_M = 50;
 
 function validCoordinate(latitude: number, longitude: number): boolean {
   return (
@@ -66,7 +69,7 @@ export function parseGpsFix(value: unknown): GpsFix | null {
   };
 }
 
-function haversineDistanceMeters(
+export function haversineDistanceMeters(
   latitudeA: number,
   longitudeA: number,
   latitudeB: number,
@@ -83,6 +86,13 @@ function haversineDistanceMeters(
   return 2 * EARTH_RADIUS_METERS * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+/**
+ * Decides location by distance alone (product decision, 2026-12-27): the
+ * Haversine distance from the scan-time fix to the hall's centre point is
+ * compared with the hall's radius. The phone's reported accuracy is accepted
+ * as input but deliberately not used. Only a missing or unusable fix, or an
+ * invalid geofence, is sent to review.
+ */
 export function evaluateGpsPresence(
   fix: GpsFix | null,
   geofence: LectureHallGeofence,
@@ -92,11 +102,8 @@ export function evaluateGpsPresence(
     !validCoordinate(fix.latitude, fix.longitude) ||
     !validCoordinate(geofence.latitude, geofence.longitude) ||
     !Number.isInteger(geofence.radiusM) ||
-    geofence.radiusM < 30 ||
-    geofence.radiusM > 50 ||
-    fix.accuracyM === null ||
-    !Number.isFinite(fix.accuracyM) ||
-    fix.accuracyM < 0
+    geofence.radiusM < MIN_GEOFENCE_RADIUS_M ||
+    geofence.radiusM > MAX_GEOFENCE_RADIUS_M
   ) {
     return 'REVIEW_REQUIRED';
   }
@@ -107,10 +114,7 @@ export function evaluateGpsPresence(
     geofence.latitude,
     geofence.longitude,
   );
-
-  if (distance + fix.accuracyM < geofence.radiusM) return 'VERIFIED';
-  if (distance - fix.accuracyM > geofence.radiusM) return 'REJECTED';
-  return 'REVIEW_REQUIRED';
+  return distance <= geofence.radiusM ? 'VERIFIED' : 'REJECTED';
 }
 
 function normalizeBssid(value: string | undefined): string | null {
@@ -121,7 +125,8 @@ function normalizeBssid(value: string | undefined): string | null {
 }
 
 /**
- * Evaluates the Common School Wi-Fi signal.
+ * Evaluates the Common School Wi-Fi signal against the approved networks
+ * for the session's lecture hall.
  *
  * VERIFIED needs both the server-observed source IP inside the campus or
  * session network and a client-reported SSID/BSSID pair from the approved
@@ -137,6 +142,9 @@ export function evaluateWifiPresence(input: {
   observedBssid?: string;
   baseline: CampusWifiBaseline;
 }): PresenceSignal {
+  // With no approved network for this hall, Wi-Fi evidence cannot be judged.
+  if (input.baseline.networks.length === 0) return 'REVIEW_REQUIRED';
+
   const campusSsid =
     input.observedSsid !== undefined &&
     input.baseline.networks.some((network) => network.ssid === input.observedSsid);
@@ -151,10 +159,10 @@ export function evaluateWifiPresence(input: {
   const bssid = normalizeBssid(input.observedBssid);
   if (!input.observedSsid || !bssid) return 'REVIEW_REQUIRED';
 
-  const matchingNetwork = input.baseline.networks.find(
-    (network) => network.ssid === input.observedSsid,
-  );
-  return matchingNetwork?.bssids.includes(bssid)
+  // Several approved networks may share one SSID (one per building, say).
+  return input.baseline.networks.some(
+    (network) => network.ssid === input.observedSsid && network.bssids.includes(bssid),
+  )
     ? 'VERIFIED'
     : 'REVIEW_REQUIRED';
 }

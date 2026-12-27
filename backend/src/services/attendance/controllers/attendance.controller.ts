@@ -13,7 +13,6 @@ import {
   createOnlineAttendanceChallenge,
   verifyOnlineAttendance,
 } from '../models/attendance-verification.model';
-import { requireCampusWifiBaseline } from '../models/campus-baseline';
 import { pool } from '../../../db/pool';
 import { listStudentAttendanceHistory } from '../models/attendance-history.model';
 import {
@@ -113,8 +112,7 @@ export const verifyAttendance: RequestHandler = async (request, response) => {
   }
 
   const input = parseOnlineVerificationInput(request.body);
-  const baseline = requireCampusWifiBaseline();
-  const attendance = await verifyOnlineAttendance(matriculeNumber, input, request.ip, baseline);
+  const attendance = await verifyOnlineAttendance(matriculeNumber, input, request.ip);
   setServerTiming(response, startedAt);
   response.set('Cache-Control', 'no-store').status(201).json({ attendance });
 };

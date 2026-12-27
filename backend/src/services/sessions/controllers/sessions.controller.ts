@@ -1,7 +1,6 @@
 import type { RequestHandler } from 'express';
 import { HttpError } from '../../../middleware/http-error';
 import type { StaffRole } from '../../identity/models/identity.model';
-import { requireCampusWifiBaseline } from '../../attendance/models/campus-baseline';
 import {
   closeAttendanceSession,
   createAttendanceSession,
@@ -63,8 +62,7 @@ export const createSession: RequestHandler = async (_request, response) => {
   }
 
   const input = parseCreateSessionInput(_request.body);
-  const baseline = requireCampusWifiBaseline();
-  const session = await createAttendanceSession(principal.staff_id, input, baseline);
+  const session = await createAttendanceSession(principal.staff_id, input);
   response.status(201).json({ session });
 };
 

@@ -1,6 +1,11 @@
 import { isIP } from 'node:net';
-import { HttpError } from '../../../middleware/http-error';
+import type { PoolClient } from 'pg';
 
+/**
+ * Approved campus Wi-Fi networks. Since migration 010 these come from the
+ * governed `campus.wifi_configs` table (managed by ADMIN and SUPER_ADMIN),
+ * not from environment variables.
+ */
 export interface CampusWifiNetwork {
   ssid: string;
   bssids: string[];
@@ -11,18 +16,10 @@ export interface CampusWifiBaseline {
   networks: CampusWifiNetwork[];
 }
 
-export class CampusBaselineConfigurationError extends Error {
-  constructor() {
-    super('CAMPUS_WIFI_BASELINE_JSON is missing required fields or contains invalid values.');
-    this.name = 'CampusBaselineConfigurationError';
-  }
-}
+type Queryable = Pick<PoolClient, 'query'>;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isValidBssid(value: unknown): value is string {
+/** A unicast, non-zero, non-broadcast access-point MAC address. */
+export function isValidBssid(value: unknown): value is string {
   if (typeof value !== 'string' || !/^(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/.test(value)) {
     return false;
   }
@@ -34,7 +31,8 @@ function isValidBssid(value: unknown): value is string {
   return !isMulticast && !isAllZero && !isBroadcast;
 }
 
-function isValidCidr(value: unknown): value is string {
+/** CIDR syntax with a non-zero prefix, so a range can never cover every address. */
+export function isCidrSyntaxValid(value: unknown): value is string {
   if (typeof value !== 'string') return false;
   const [address, prefix, ...extra] = value.split('/');
   const version = isIP(address);
@@ -51,87 +49,64 @@ function isValidCidr(value: unknown): value is string {
   );
 }
 
-export function parseCampusWifiBaseline(
-  raw: string | undefined = process.env.CAMPUS_WIFI_BASELINE_JSON,
-): CampusWifiBaseline | null {
-  if (!raw?.trim()) return null;
-
-  let value: unknown;
-  try {
-    value = JSON.parse(raw);
-  } catch {
-    throw new CampusBaselineConfigurationError();
-  }
-
-  if (
-    !isRecord(value) ||
-    Object.keys(value).some((key) => key !== 'networks') ||
-    !Array.isArray(value.networks) ||
-    value.networks.length === 0 ||
-    value.networks.length > 32
-  ) {
-    throw new CampusBaselineConfigurationError();
-  }
-
-  const networks: CampusWifiNetwork[] = [];
-  const seenBssids = new Set<string>();
-  let cidrCount = 0;
-
-  for (const candidate of value.networks) {
-    if (
-      !isRecord(candidate) ||
-      Object.keys(candidate).some((key) => !['ssid', 'bssids', 'cidrs'].includes(key)) ||
-      typeof candidate.ssid !== 'string' ||
-      candidate.ssid.length === 0 ||
-      Buffer.byteLength(candidate.ssid, 'utf8') > 32 ||
-      /[\u0000-\u001f\u007f]/.test(candidate.ssid) ||
-      !Array.isArray(candidate.bssids) ||
-      candidate.bssids.length === 0 ||
-      candidate.bssids.length > 64 ||
-      !candidate.bssids.every(isValidBssid) ||
-      !Array.isArray(candidate.cidrs) ||
-      candidate.cidrs.length === 0 ||
-      candidate.cidrs.length > 64 ||
-      !candidate.cidrs.every(isValidCidr)
-    ) {
-      throw new CampusBaselineConfigurationError();
-    }
-
-    const normalizedBssids = candidate.bssids.map((bssid) => bssid.toLowerCase());
-    if (normalizedBssids.some((bssid) => seenBssids.has(bssid))) {
-      throw new CampusBaselineConfigurationError();
-    }
-    normalizedBssids.forEach((bssid) => seenBssids.add(bssid));
-
-    cidrCount += candidate.cidrs.length;
-    if (cidrCount > 256) throw new CampusBaselineConfigurationError();
-
-    networks.push({
-      ssid: candidate.ssid,
-      bssids: normalizedBssids,
-      cidrs: [...new Set(candidate.cidrs)],
-    });
-  }
-
-  return { networks };
-}
-
-export function requireCampusWifiBaseline(): CampusWifiBaseline {
-  const baseline = parseCampusWifiBaseline();
-  if (!baseline) {
-    throw new HttpError(
-      503,
-      'CAMPUS_BASELINE_NOT_CONFIGURED',
-      'Campus network verification is unavailable until the approved baseline is configured.',
-    );
-  }
-  return baseline;
+/** An SSID of 1-32 UTF-8 bytes without control characters. */
+export function isValidSsid(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    Buffer.byteLength(value, 'utf8') <= 32 &&
+    !/[\u0000-\u001f\u007f]/.test(value)
+  );
 }
 
 export function getCampusCidrs(baseline: CampusWifiBaseline): string[] {
   return [...new Set(baseline.networks.flatMap((network) => network.cidrs))];
 }
 
-export function isCidrSyntaxValid(value: string): boolean {
-  return isValidCidr(value);
+/**
+ * Loads the active approved networks. With a hall ID, only the networks
+ * linked to that hall are returned; without one, every active network (used
+ * by the offline campus gate and by sessions opened before lecture halls).
+ */
+export async function loadCampusWifiBaseline(
+  db: Queryable,
+  hallId: string | null = null,
+): Promise<CampusWifiBaseline> {
+  const result = await db.query<{ ssid: string; bssids: string[]; cidrs: string[] }>(
+    hallId === null
+      ? `SELECT ssid, bssids, cidrs::text[] AS cidrs
+           FROM campus.wifi_configs
+          WHERE is_active = TRUE
+          ORDER BY id`
+      : `SELECT config.ssid, config.bssids, config.cidrs::text[] AS cidrs
+           FROM campus.wifi_configs AS config
+           JOIN campus.lecture_hall_networks AS link
+             ON link.wifi_config_id = config.id
+          WHERE link.hall_id = $1::bigint
+            AND config.is_active = TRUE
+          ORDER BY config.id`,
+    hallId === null ? [] : [hallId],
+  );
+  return {
+    networks: result.rows.map((row) => ({
+      ssid: row.ssid,
+      bssids: row.bssids.map((bssid) => bssid.toLowerCase()),
+      cidrs: row.cidrs,
+    })),
+  };
+}
+
+/**
+ * Campus Wi-Fi used to be configured through CAMPUS_WIFI_BASELINE_JSON. That
+ * variable is now ignored; say so instead of silently dropping it.
+ */
+export function warnIfLegacyBaselineConfigured(
+  env: NodeJS.ProcessEnv = process.env,
+  log: (message: string) => void = console.warn,
+): void {
+  if (env.CAMPUS_WIFI_BASELINE_JSON?.trim()) {
+    log(
+      'CAMPUS_WIFI_BASELINE_JSON is no longer used and is ignored. Configure campus networks with /api/wifi-configs and link them to lecture halls.',
+    );
+  }
 }

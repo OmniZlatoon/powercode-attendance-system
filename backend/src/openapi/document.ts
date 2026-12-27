@@ -10,6 +10,10 @@ import {
   auditOpenApiPaths,
   auditOpenApiSchemas,
 } from '../services/audit/audit.openapi';
+import {
+  campusOpenApiPaths,
+  campusOpenApiSchemas,
+} from '../services/campus/campus.openapi';
 import { devicesOpenApiPaths } from '../services/devices/devices.openapi';
 import {
   identityOpenApiPaths,
@@ -29,6 +33,7 @@ export const openApiDocument = {
   tags: [
     { name: 'Identity', description: 'Student and staff authentication and governance' },
     { name: 'Academic', description: 'Departments and course catalog' },
+    { name: 'Campus', description: 'Lecture halls and approved campus Wi-Fi networks' },
     { name: 'Devices', description: 'Biometric device enrollment and revocation' },
     { name: 'Sessions', description: 'Lecturer attendance sessions and QR tokens' },
     { name: 'Attendance', description: 'Online, offline, review, and exception workflows' },
@@ -61,6 +66,7 @@ export const openApiDocument = {
     },
     ...identityOpenApiPaths,
     ...academicOpenApiPaths,
+    ...campusOpenApiPaths,
     ...devicesOpenApiPaths,
     ...sessionsOpenApiPaths,
     ...attendanceOpenApiPaths,
@@ -76,6 +82,7 @@ export const openApiDocument = {
     },
     schemas: {
       ...academicOpenApiSchemas,
+      ...campusOpenApiSchemas,
       ...attendanceOpenApiSchemas,
       ...auditOpenApiSchemas,
       ...identityOpenApiSchemas,

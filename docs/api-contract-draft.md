@@ -116,7 +116,7 @@ Request: `{ "qr_token": "<projected EdDSA JWT>" }`.
 
 ### `POST /api/attendance/verify` — Student
 
-**`ONLINE_REALTIME` implemented 2026-12-27; `OFFLINE_CAMPUS_SYNC` returns `501` until Wave 4.** Online errors: `401 INVALID_ATTENDANCE_SIGNATURE`, `403 ACTIVE_DEVICE_REQUIRED`, `404 CHALLENGE_NOT_FOUND`, `409 CHALLENGE_ALREADY_USED`, `409 CHALLENGE_EXPIRED`, `409 SESSION_NOT_OPEN`, `409 ATTENDANCE_ALREADY_RECORDED`, `503 CAMPUS_BASELINE_NOT_CONFIGURED`, plus `400` codes for malformed input. Every rejection after the challenge is found consumes it and is audit-logged in the same transaction. The Wi-Fi signal is verified only when the server-observed source IP is inside the session's `wifi_subnet` and the reported SSID/BSSID pair is in the campus baseline (see traceability D-10). `scanned_at` is the server time the challenge was issued.
+**`ONLINE_REALTIME` implemented 2026-12-27; `OFFLINE_CAMPUS_SYNC` returns `501` until Wave 4.** Online errors: `401 INVALID_ATTENDANCE_SIGNATURE`, `403 ACTIVE_DEVICE_REQUIRED`, `404 CHALLENGE_NOT_FOUND`, `409 CHALLENGE_ALREADY_USED`, `409 CHALLENGE_EXPIRED`, `409 SESSION_NOT_OPEN`, `409 ATTENDANCE_ALREADY_RECORDED`, plus `400` codes for malformed input. Every rejection after the challenge is found consumes it and is audit-logged in the same transaction. The Wi-Fi signal is verified only when the server-observed source IP is inside an address range of a network linked to the session's hall (or the stored `wifi_subnet` of a session opened before halls) and the reported SSID/BSSID pair belongs to one of those networks (see traceability D-10 and D-11). `scanned_at` is the server time the challenge was issued.
 
 The request is a discriminated union on `sync_mode`. Both variants carry `gps` and `wifi` evidence objects or `null` when unavailable. GPS contains `latitude`, `longitude`, and nullable `accuracyM`; Wi-Fi contains `connected`, nullable `ssid`, and nullable `bssid`. Missing or inconclusive evidence is evaluated as `REVIEW_REQUIRED`, not silently treated as success. Raw Wi-Fi identifiers are transient inputs, not stored fields.
 
@@ -163,6 +163,28 @@ Request: `{ "matricule_number": "...", "session_id": "<decimal id>", "reason": "
 ### `GET /api/attendance/history` — Student, caller-scoped
 
 Query: `limit`, `offset`. The server derives the student from the bearer token; clients cannot request another student's history. Response: `{ "items": [ attendance record joined with course_name and course_code ], "pagination": { "limit", "offset", "has_more" } }`. Records are ordered newest first (`recorded_at DESC, id DESC`); `limit` is 1–100 (default 50) and `offset` is 0 or more (default 0). Do not include raw presence telemetry, device IDs, or audit metadata. Errors: `400 INVALID_PAGINATION`, `401` unauthenticated, `403 STUDENT_ACCESS_REQUIRED` for staff tokens. **Implemented (Wave 3).**
+
+### Lecture halls and campus Wi-Fi — ADMIN, SUPER_ADMIN (hall list: lecturers too)
+
+Halls and approved networks are stored in the database and linked many-to-many: a hall can be served by any number of networks and a network can serve any number of halls. **Implemented.** Every create, update, delete, link and unlink is audited; audit metadata records IDs and counts, not network identifiers.
+
+| Operation | Access | Request | `2xx` response | Errors |
+|---|---|---|---|---|
+| `GET /api/wifi-configs` | ADMIN, SUPER_ADMIN | — | `200 { "data": [WifiConfig] }` | `401`, `403` |
+| `POST /api/wifi-configs` | ADMIN, SUPER_ADMIN | `{ "ssid", "bssids": [..], "cidrs": [..], "is_active"? }` | `201 { "wifi_config": WifiConfig }` | `400 INVALID_REQUEST`/`INVALID_CIDR`, `409 BSSID_ALREADY_CONFIGURED` |
+| `GET`/`PATCH`/`DELETE /api/wifi-configs/{wifi_config_id}` | ADMIN, SUPER_ADMIN | PATCH: any field | `200`; DELETE also returns `removed_hall_links` | `400`, `404 WIFI_CONFIG_NOT_FOUND`, `409` |
+| `GET /api/lecture-halls` | LECTURER, ADMIN, SUPER_ADMIN | — | Lecturer: active `{ id, hall_name, geofence_radius_m }`; admins: full `LectureHall` | `401`, `403` |
+| `POST /api/lecture-halls` | ADMIN, SUPER_ADMIN | `{ "hall_name", "latitude", "longitude", "geofence_radius_m": 10–50, "is_active"?, "wifi_config_ids"? }` | `201 { "lecture_hall": LectureHall }` | `400`, `409 LECTURE_HALL_NAME_EXISTS`, `422 WIFI_CONFIG_NOT_FOUND` |
+| `GET`/`PATCH`/`DELETE /api/lecture-halls/{hall_id}` | ADMIN, SUPER_ADMIN | PATCH: any field | `200`; DELETE also returns `removed_network_links` | `400`, `404 LECTURE_HALL_NOT_FOUND`, `409 LECTURE_HALL_NAME_EXISTS`/`LECTURE_HALL_HAS_SESSIONS` |
+| `POST`/`DELETE /api/lecture-halls/{hall_id}/networks/{wifi_config_id}` | ADMIN, SUPER_ADMIN | — | POST `201` new or `200` existing; DELETE `200` | `400`, `404 HALL_OR_WIFI_CONFIG_NOT_FOUND`/`LINK_NOT_FOUND` |
+
+`WifiConfig` is `{ id, ssid, bssids, cidrs, is_active, lecture_hall_ids, created_at, updated_at }`. `LectureHall` is `{ id, hall_name, latitude, longitude, geofence_radius_m, is_active, networks: [{ id, ssid, is_active }], created_at, updated_at }`. SSIDs are trimmed (1–32 bytes); BSSIDs are lower-cased and belong to one config only; ranges must be network addresses with a non-zero prefix. Coordinates are stored to 6 decimals. A hall used by any session cannot be deleted; set `is_active` to `false` instead.
+
+### `POST /api/sessions` — Lecturer
+
+Request: `{ "course_id", "hall_id" }`; any other field is refused with `400 INVALID_SESSION_INPUT`. The lecturer must be an active lecturer assigned to the course (`403 COURSE_ASSIGNMENT_REQUIRED`) and the hall must be active (`404 LECTURE_HALL_NOT_FOUND`). The server copies the hall's centre and radius into `room_lat`, `room_lng` and `geofence_radius_m`; later hall edits do not change an opened session. `201 { "session": { id, course_id, staff_id, hall_id, hall_name, room_lat, room_lng, geofence_radius_m, wifi_subnet: null, status } }`.
+
+Presence for hall-based sessions (decision D-11): location is `true` when the Haversine distance from the scan-time fix to the hall centre is at most the radius and `false` otherwise; the reported accuracy is not used; a missing fix is unknown. Wi-Fi is checked against the active networks linked to the hall at check-in time; a hall with no linked network gives unknown Wi-Fi.
 
 ### Course management and lecturer assignment — SUPER_ADMIN (reads: ADMIN too)
 

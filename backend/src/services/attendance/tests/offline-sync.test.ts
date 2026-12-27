@@ -6,6 +6,7 @@ vi.mock('../../../db/pool', () => ({
 }));
 
 import { createApp } from '../../../app';
+import { pool } from '../../../db/pool';
 import { createStudentAccessToken } from '../../identity/models/access-token';
 
 const app = createApp();
@@ -15,7 +16,8 @@ const studentToken = () => {
 };
 
 describe('offline attendance synchronization requirements', () => {
-  it('fails closed when the authorized campus baseline is missing', async () => {
+  it('fails closed when no campus network is configured', async () => {
+    vi.mocked(pool.query).mockResolvedValueOnce({ rows: [] } as never);
     const response = await request(app)
       .post('/api/attendance/verify')
       .set('authorization', `Bearer ${studentToken()}`)

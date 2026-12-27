@@ -4,6 +4,11 @@
 
 ### Added
 
+- Added lecture halls and campus Wi-Fi networks as database records
+  (migration 010), managed by ADMIN and SUPER_ADMIN through
+  `/api/lecture-halls` and `/api/wifi-configs`. Halls and networks are linked
+  many-to-many, and every change is audited.
+
 - Added SUPER_ADMIN course management: `GET`, `PATCH` and `DELETE
   /api/courses/{course_id}` and `GET /api/courses/{course_id}/lecturers`.
   Changes are audited. A course that has attendance sessions cannot be
@@ -38,6 +43,19 @@
 - Added database migrations and API documentation for biometric login
   challenges, student administration, device revocation, and preserving
   historical device IDs in audit and attendance records.
+
+### Changed
+
+- A lecturer now opens a session with `{ course_id, hall_id }`; the server
+  copies the hall's centre and radius into the session. Manual coordinates,
+  radius and Wi-Fi subnet are no longer accepted.
+- Location is now decided by distance alone: a check-in is inside when its
+  Haversine distance to the hall centre is at most the hall radius. The
+  phone's accuracy figure is no longer used. The allowed radius is 10–50 m.
+- Campus Wi-Fi is no longer read from `CAMPUS_WIFI_BASELINE_JSON`; check-ins
+  use the networks linked to the session's hall, and the offline campus gate
+  uses every active network.
+- Networks that share an SSID are now matched correctly by access point.
 
 ### Fixed
 
