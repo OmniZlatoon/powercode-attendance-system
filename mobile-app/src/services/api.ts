@@ -1,4 +1,5 @@
 import { MOBILE_API_ORIGIN } from '@env';
+import { getApiOrigin, isNgrokHostname } from './api-origin';
 
 export const API_BASE_URL = MOBILE_API_ORIGIN?.trim()
   ? `${MOBILE_API_ORIGIN.trim().replace(/\/+$/, '')}/api`
@@ -105,7 +106,7 @@ export function resolveApiBaseUrl(origin: string | undefined): string {
     new ApiClientError(
       0,
       'API_CONFIGURATION_ERROR',
-      'Set MOBILE_API_ORIGIN in mobile-app/.env to the HTTPS ngrok origin. Do not include /api.',
+      'No API address was found. Run `ngrok http 4000`, then restart Metro with `npm start -- --reset-cache` so the tunnel is detected.',
     );
   const value = origin?.trim();
   if (!value) {
@@ -286,7 +287,14 @@ function parseQrSigningPublicKeys(value: unknown): QrSigningPublicKey[] | null {
 }
 
 async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
-  const baseUrl = resolveApiBaseUrl(MOBILE_API_ORIGIN);
+  const baseUrl = resolveApiBaseUrl(getApiOrigin());
+  // ngrok can answer with an HTML warning page instead of proxying the request;
+  // this header asks it to skip that page. Other hosts never receive it.
+  const tunnelHeaders: Record<string, string> = isNgrokHostname(
+    new URL(baseUrl).hostname,
+  )
+    ? { 'ngrok-skip-browser-warning': 'true' }
+    : {};
   let response: Response;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
@@ -296,6 +304,7 @@ async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
       signal: controller.signal,
       headers: {
         Accept: 'application/json',
+        ...tunnelHeaders,
         ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
         ...init?.headers,
       },

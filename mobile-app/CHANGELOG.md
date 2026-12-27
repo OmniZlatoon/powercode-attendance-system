@@ -15,6 +15,12 @@ that affect development, builds, or app behavior.
 
 ### Temporary ngrok API testing
 
+- Detect the running ngrok tunnel automatically from the ngrok agent's local
+  API when Metro starts or a bundle is built, instead of a hardcoded URL in
+  `.env`. Any HTTPS subdomain of `ngrok-free.app`, `ngrok-free.dev`,
+  `ngrok.app`, `ngrok.dev` or `ngrok.io` is accepted. `MOBILE_API_ORIGIN` is
+  now only an optional override.
+- Send `ngrok-skip-browser-warning` on requests to ngrok hosts.
 - Replace the platform-specific hardcoded development API host with the
   allowlisted `MOBILE_API_ORIGIN` build-time setting from an ignored local
   `.env` file.
