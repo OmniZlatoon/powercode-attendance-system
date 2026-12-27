@@ -6,32 +6,35 @@ vi.mock('../../../db/pool', () => ({
 }));
 
 import { createApp } from '../../../app';
+import { createStaffAccessToken } from '../../identity/models/access-token';
 
 const app = createApp();
 
 describe('attendance security requirements', () => {
-  it('rejects replay-looking verification attempts in the current state', async () => {
-    const first = await request(app)
-      .post('/api/attendance/verify')
-      .send({ challenge_id: '44', qr_token_id: 'qr-1' });
-    const replay = await request(app)
+  it('does not accept unauthenticated verification attempts', async () => {
+    const response = await request(app)
       .post('/api/attendance/verify')
       .send({ challenge_id: '44', qr_token_id: 'qr-1' });
 
-    expect(first.status).toBe(501);
-    expect(replay.status).toBe(501);
+    expect(response.status).toBe(401);
   });
 
   it('does not permit staff to use student attendance verification', async () => {
+    vi.stubEnv('JWT_SECRET', 'attendance-security-secret-with-thirty-two-bytes');
     const response = await request(app)
       .post('/api/attendance/verify')
-      .set('authorization', 'Bearer staff-token')
+      .set(
+        'authorization',
+        `Bearer ${createStaffAccessToken({ staff_id: '7', role: 'ADMIN' }).token}`,
+      )
       .send({ session_id: '12' });
+    vi.unstubAllEnvs();
 
-    expect(response.status).toBe(501);
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe('STUDENT_ACCESS_REQUIRED');
   });
 
-  it('does not expose private key material in the 501 response', async () => {
+  it('does not echo private key material in an error response', async () => {
     const response = await request(app)
       .post('/api/attendance/verify')
       .send({ public_key_pem: 'PRIVATE-DATA', private_key: 'PRIVATE-DATA' });

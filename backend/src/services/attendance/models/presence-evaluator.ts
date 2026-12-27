@@ -120,13 +120,33 @@ function normalizeBssid(value: string | undefined): string | null {
   return value.toLowerCase();
 }
 
+/**
+ * Evaluates the Common School Wi-Fi signal.
+ *
+ * VERIFIED needs both the server-observed source IP inside the campus or
+ * session network and a client-reported SSID/BSSID pair from the approved
+ * baseline. REJECTED is returned only when the evidence conclusively fails:
+ * the request arrives from outside the campus network and the client reports
+ * either no Wi-Fi connection or a non-campus SSID. Everything else, including
+ * missing evidence or contradictory claims, is REVIEW_REQUIRED.
+ */
 export function evaluateWifiPresence(input: {
   serverIpInCampus: boolean;
+  connected?: boolean;
   observedSsid?: string;
   observedBssid?: string;
   baseline: CampusWifiBaseline;
 }): PresenceSignal {
-  if (!input.serverIpInCampus) return 'REVIEW_REQUIRED';
+  const campusSsid =
+    input.observedSsid !== undefined &&
+    input.baseline.networks.some((network) => network.ssid === input.observedSsid);
+
+  if (!input.serverIpInCampus) {
+    const conclusivelyOffCampus =
+      input.connected === false ||
+      (input.connected === true && input.observedSsid !== undefined && !campusSsid);
+    return conclusivelyOffCampus ? 'REJECTED' : 'REVIEW_REQUIRED';
+  }
 
   const bssid = normalizeBssid(input.observedBssid);
   if (!input.observedSsid || !bssid) return 'REVIEW_REQUIRED';
@@ -139,15 +159,20 @@ export function evaluateWifiPresence(input: {
     : 'REVIEW_REQUIRED';
 }
 
+/**
+ * Applies the SRS FR-20 verdict: PRESENT only when both signals are verified,
+ * REJECTED only when both are conclusively rejected, and REVIEW_REQUIRED for
+ * any mixed, missing, or inconclusive combination.
+ */
 export function combinePresenceSignals(
   gps: PresenceSignal,
   wifi: PresenceSignal,
 ): PresenceDecision {
   const status =
-    gps === 'REJECTED' || wifi === 'REJECTED'
-      ? 'REJECTED'
-      : gps === 'VERIFIED' && wifi === 'VERIFIED'
-        ? 'PRESENT'
+    gps === 'VERIFIED' && wifi === 'VERIFIED'
+      ? 'PRESENT'
+      : gps === 'REJECTED' && wifi === 'REJECTED'
+        ? 'REJECTED'
         : 'REVIEW_REQUIRED';
 
   return {

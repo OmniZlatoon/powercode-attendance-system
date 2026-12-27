@@ -19,13 +19,13 @@ describe('rotating QR and replay protection requirements', () => {
     expect(response.body.error.code).toBe('AUTHENTICATION_REQUIRED');
   });
 
-  it('does not accept QR replay in verification', async () => {
+  it('does not accept unauthenticated QR replay attempts', async () => {
     const replayPayload = { session_id: '12', qr_token_id: 'reused-qr-token' };
     const first = await request(app).post('/api/attendance/verify').send(replayPayload);
     const second = await request(app).post('/api/attendance/verify').send(replayPayload);
 
-    expect(first.status).toBe(501);
-    expect(second.status).toBe(501);
+    expect(first.status).toBe(401);
+    expect(second.status).toBe(401);
   });
 
   it('does not expose a QR token to an unauthenticated caller', async () => {

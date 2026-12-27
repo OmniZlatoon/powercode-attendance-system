@@ -125,13 +125,16 @@ Resolve these in Wave 0; they are not permission to guess:
 
 **Requirements:** FR-13–FR-14 and FR-19–FR-20; backend prerequisite for Waves 3–4.
 
+**Status:** Online backend implemented 2026-12-27. `POST /api/attendance/challenges` and the `ONLINE_REALTIME` variant of `POST /api/attendance/verify` are implemented behind `requireStudent`. The `OFFLINE_CAMPUS_SYNC` variant still passes the campus gate and then returns `501` until Wave 4. Backend suite passes (**446/446**), and a throwaway-PostgreSQL end-to-end run passed **22/22** checks covering the happy path, replay, retry, per-student QR scope, concurrency, session closure, and audit contents. The Wi-Fi conclusive-rejection rule is recorded as proposal D-10 pending product-owner confirmation. The client `<3s` target is not claimed; responses carry `Server-Timing` for Wave 3/7 measurement.
+
 **Work**
 
-- Replace attendance challenge/verify `501` handlers with validation and service/model behavior using the existing database and security helpers.
-- Validate signed QR token, session state, student/device ownership and active status, one-time nonce, signature, expiry, and server time. Never accept client time as authoritative.
-- Atomically consume the challenge/token and insert one attendance record under the uniqueness constraint; write the required audit event in the same transaction. Concurrent duplicates must not create multiple records.
-- Implement the approved presence verdict rules: all configured signals verified → `PRESENT`; all conclusively false → `REJECTED`; mixed or missing/inconclusive → `REVIEW_REQUIRED`. An off-campus offline-sync request remains an independent hard rejection. Keep these cases explicit and testable.
-- Return stable, documented errors and useful client-safe outcomes; do not leak key material, credentials, raw location, or Wi-Fi metadata in logs/errors.
+- [x] Replace attendance challenge/verify `501` handlers with validation and service/model behavior using the existing database and security helpers. Offline verification remains Wave 4.
+- [x] Validate signed QR token, session state, student/device ownership and active status, one-time nonce, signature, expiry, and server time. Never accept client time as authoritative.
+- [x] Atomically consume the challenge/token and insert one attendance record under the uniqueness constraint; write the required audit event in the same transaction. Concurrent duplicates must not create multiple records.
+- [x] Implement the approved presence verdict rules: all configured signals verified → `PRESENT`; all conclusively false → `REJECTED`; mixed or missing/inconclusive → `REVIEW_REQUIRED`. An off-campus offline-sync request remains an independent hard rejection. Keep these cases explicit and testable.
+- [x] Return stable, documented errors and useful client-safe outcomes; do not leak key material, credentials, raw location, or Wi-Fi metadata in logs/errors.
+- [x] Normalize IPv4-mapped IPv6 source addresses before campus CIDR checks; previously a dual-stack server could never match an IPv4 campus range.
 
 **DoD / output**
 

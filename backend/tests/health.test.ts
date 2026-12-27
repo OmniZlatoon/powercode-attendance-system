@@ -61,7 +61,9 @@ describe('health endpoint', () => {
         get: { 'x-implementation-status': 'implemented' },
       },
       '/sessions': { post: { 'x-implementation-status': 'implemented' } },
-      '/attendance/verify': { post: { 'x-implementation-status': 'planned' } },
+      '/attendance/challenges': { post: { 'x-implementation-status': 'implemented' } },
+      '/attendance/verify': { post: { 'x-implementation-status': 'partial' } },
+      '/attendance/history': { get: { 'x-implementation-status': 'planned' } },
       '/audit': { get: { 'x-implementation-status': 'planned' } },
     });
     expect(response.body.paths['/departments'].post).toMatchObject({
@@ -105,7 +107,7 @@ describe('health endpoint', () => {
   });
 
   it('returns an explicit 501 response for routes that are not implemented', async () => {
-    const response = await request(app).post('/api/attendance/verify');
+    const response = await request(app).patch('/api/attendance/123/review');
 
     expect(response.status).toBe(501);
     expect(response.body.error.code).toBe('NOT_IMPLEMENTED');

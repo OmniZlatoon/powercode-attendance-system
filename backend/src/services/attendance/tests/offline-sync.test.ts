@@ -6,13 +6,19 @@ vi.mock('../../../db/pool', () => ({
 }));
 
 import { createApp } from '../../../app';
+import { createStudentAccessToken } from '../../identity/models/access-token';
 
 const app = createApp();
+const studentToken = () => {
+  vi.stubEnv('JWT_SECRET', 'offline-sync-test-secret-with-thirty-two-bytes');
+  return createStudentAccessToken('LMUI-26-0001').token;
+};
 
 describe('offline attendance synchronization requirements', () => {
   it('fails closed when the authorized campus baseline is missing', async () => {
     const response = await request(app)
       .post('/api/attendance/verify')
+      .set('authorization', `Bearer ${studentToken()}`)
       .send({
         sync_mode: 'OFFLINE_CAMPUS_SYNC',
         campus_wifi: true,

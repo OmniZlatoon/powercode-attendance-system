@@ -23,6 +23,14 @@ describe('attendance API routes', () => {
   it.each([
     ['post', '/api/attendance/challenges'],
     ['post', '/api/attendance/verify'],
+  ] as const)('%s %s requires a student bearer token', async (_method, path) => {
+    const response = await request(app).post(path).send({});
+
+    expect(response.status).toBe(401);
+    expect(response.body.error.code).toBe('AUTHENTICATION_REQUIRED');
+  });
+
+  it.each([
     ['patch', '/api/attendance/123/review'],
     ['post', '/api/attendance/manual-exception'],
     ['get', '/api/attendance/history'],
@@ -38,7 +46,7 @@ describe('attendance API routes', () => {
     expect(response.body.error.code).toBe('NOT_IMPLEMENTED');
   });
 
-  it('does not query PostgreSQL for planned attendance routes', async () => {
+  it('does not query PostgreSQL for planned or unauthenticated attendance routes', async () => {
     await request(app).post('/api/attendance/challenges').send({});
     await request(app).post('/api/attendance/verify').send({});
     await request(app).patch('/api/attendance/123/review').send({});
