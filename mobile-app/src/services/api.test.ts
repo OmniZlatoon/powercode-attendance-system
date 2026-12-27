@@ -13,6 +13,7 @@ import {
   resolveApiBaseUrl,
   type StudentProfile,
 } from './api';
+import * as apiOrigin from './api-origin';
 
 const student: StudentProfile = {
   matricule_number: 'LMUI-26-0001',
@@ -63,6 +64,32 @@ describe('student API client', () => {
         expect(error).toMatchObject({ code: 'API_CONFIGURATION_ERROR' });
       }
     }
+  });
+
+  it('asks ngrok to skip its browser warning page only for ngrok hosts', async () => {
+    fetchMock.mockResolvedValue(response(200, { data: [] }));
+    await getDepartments();
+    expect(fetchMock.mock.calls[0][1]?.headers).not.toHaveProperty(
+      'ngrok-skip-browser-warning',
+    );
+  });
+
+  it('calls the saved ngrok address with the warning-skip header', async () => {
+    const originSpy = jest
+      .spyOn(apiOrigin, 'getApiOrigin')
+      .mockReturnValue('https://fresh-tunnel.ngrok-free.app');
+    fetchMock.mockResolvedValue(response(200, { data: [] }));
+    try {
+      await getDepartments();
+    } finally {
+      originSpy.mockRestore();
+    }
+    expect(String(fetchMock.mock.calls[0][0])).toBe(
+      'https://fresh-tunnel.ngrok-free.app/api/departments',
+    );
+    expect(fetchMock.mock.calls[0][1]?.headers).toMatchObject({
+      'ngrok-skip-browser-warning': 'true',
+    });
   });
 
   it('validates and returns the department list contract', async () => {

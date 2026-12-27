@@ -100,4 +100,47 @@ describe('presence evaluator', () => {
       'Test Campus',
     );
   });
+
+  it('rejects Wi-Fi only when off-campus evidence is conclusive', () => {
+    expect(
+      evaluateWifiPresence({ serverIpInCampus: false, connected: false, baseline }),
+    ).toBe('REJECTED');
+    expect(
+      evaluateWifiPresence({
+        serverIpInCampus: false,
+        connected: true,
+        observedSsid: 'Home Network',
+        observedBssid: '02:aa:bb:cc:dd:ee',
+        baseline,
+      }),
+    ).toBe('REJECTED');
+    expect(evaluateWifiPresence({ serverIpInCampus: false, baseline })).toBe('REVIEW_REQUIRED');
+    expect(
+      evaluateWifiPresence({
+        serverIpInCampus: true,
+        connected: false,
+        baseline,
+      }),
+    ).toBe('REVIEW_REQUIRED');
+  });
+
+  it('applies the FR-20 verdict to every signal combination', () => {
+    const cases = [
+      ['VERIFIED', 'VERIFIED', 'PRESENT'],
+      ['REJECTED', 'REJECTED', 'REJECTED'],
+      ['VERIFIED', 'REJECTED', 'REVIEW_REQUIRED'],
+      ['REJECTED', 'VERIFIED', 'REVIEW_REQUIRED'],
+      ['VERIFIED', 'REVIEW_REQUIRED', 'REVIEW_REQUIRED'],
+      ['REVIEW_REQUIRED', 'REJECTED', 'REVIEW_REQUIRED'],
+      ['REVIEW_REQUIRED', 'REVIEW_REQUIRED', 'REVIEW_REQUIRED'],
+    ] as const;
+    for (const [gps, wifi, status] of cases) {
+      expect(combinePresenceSignals(gps, wifi).status).toBe(status);
+    }
+    expect(combinePresenceSignals('REJECTED', 'REVIEW_REQUIRED')).toEqual({
+      status: 'REVIEW_REQUIRED',
+      gps_verified: false,
+      wifi_verified: null,
+    });
+  });
 });

@@ -32,12 +32,13 @@ describe('GPS and Wi-Fi attendance evidence requirements', () => {
     expect(response.status).not.toBe(200);
   });
 
-  it('does not accept an invalid geofence radius in the planned state', async () => {
+  it('does not let a client supply its own geofence radius', async () => {
     const response = await request(app)
       .post('/api/attendance/verify')
       .send({ geofence_radius_m: 10 });
 
-    expect(response.status).toBe(501);
+    expect(response.status).toBe(401);
+    expect(response.body).not.toHaveProperty('attendance');
   });
 
   it('does not accept missing location evidence as a successful result', async () => {

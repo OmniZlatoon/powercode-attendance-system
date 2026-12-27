@@ -21,29 +21,16 @@ describe('attendance OpenAPI contract', () => {
     expect(response.body.paths).toHaveProperty('/attendance/history');
   });
 
-  it('marks attendance operations as planned', async () => {
+  it('reports the implementation status of each attendance operation', async () => {
     const response = await request(app).get('/api/openapi.json');
+    const paths = response.body.paths;
 
-    for (const path of [
-      '/attendance/challenges',
-      '/attendance/verify',
-      '/attendance/{id}/review',
-      '/attendance/manual-exception',
-      '/attendance/history',
-    ]) {
-      const operation =
-        path === '/attendance/challenges'
-          ? response.body.paths[path].post
-          : path === '/attendance/verify'
-            ? response.body.paths[path].post
-            : path === '/attendance/{id}/review'
-              ? response.body.paths[path].patch
-              : path === '/attendance/history'
-                ? response.body.paths[path].get
-                : response.body.paths[path].post;
-
-      expect(operation['x-implementation-status']).toBe('planned');
-    }
+    expect(paths['/attendance/challenges'].post['x-implementation-status']).toBe('implemented');
+    expect(paths['/attendance/challenges'].post.responses).not.toHaveProperty('501');
+    expect(paths['/attendance/verify'].post['x-implementation-status']).toBe('partial');
+    expect(paths['/attendance/{id}/review'].patch['x-implementation-status']).toBe('planned');
+    expect(paths['/attendance/manual-exception'].post['x-implementation-status']).toBe('planned');
+    expect(paths['/attendance/history'].get['x-implementation-status']).toBe('implemented');
   });
 
   it('defines role requirements for attendance operations', async () => {

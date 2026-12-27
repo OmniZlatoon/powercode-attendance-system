@@ -21,9 +21,7 @@ import {
   type MaterialIconsIconName,
 } from '@react-native-vector-icons/material-icons/static';
 import Text from '../components/AppText';
-import {
-  activateRegisteredDeviceKey,
-} from '../native/biometricAttendance';
+import { activateRegisteredDeviceKey } from '../native/biometricAttendance';
 import {
   getMyBiometricDevice,
   type BiometricDevice,
@@ -32,46 +30,17 @@ import {
 import { registerDeviceForCurrentPlatform } from '../services/device-enrollment';
 import { useAuthStore } from '../state/authStore';
 import { colors } from '../theme';
+import HistoryPanel from './dashboard/HistoryPanel';
+import ScanPanel from './dashboard/ScanPanel';
 
 const DASHBOARD_TABS = ['scan', 'queue', 'history'] as const;
 type DashboardTab = (typeof DASHBOARD_TABS)[number];
-
-const sampleQueue = [
-  { course: 'CSC 412', time: 'Today · 08:14', status: 'WAITING FOR SYNC' },
-  { course: 'CSC 308', time: 'Today · 10:05', status: 'WAITING FOR SYNC' },
-];
-
-const sampleHistory = [
-  {
-    course: 'CSC 412 · Network Security',
-    time: '06 Dec · 08:17',
-    state: 'PRESENT',
-    detail: 'Demo record · Online',
-  },
-  {
-    course: 'CSC 308 · Operating Systems',
-    time: '04 Dec · 10:12',
-    state: 'REVIEW REQUIRED',
-    detail: 'Demo record · Campus sync',
-  },
-  {
-    course: 'CSC 401 · Distributed Systems',
-    time: '02 Dec · 14:04',
-    state: 'PRESENT',
-    detail: 'Demo record · Synced',
-  },
-  {
-    course: 'MAT 302 · Discrete Structures',
-    time: '29 Nov · 09:08',
-    state: 'REJECTED',
-    detail: 'Demo record · Review outcome',
-  },
-];
 
 export default function StudentDashboardScreen() {
   const [tab, setTab] = useState<DashboardTab>('scan');
   const [pagerWidth, setPagerWidth] = useState(0);
   const [signOutError, setSignOutError] = useState('');
+  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const pagerRef = useRef<ElementRef<typeof ScrollView>>(null);
   const student = useAuthStore(state => state.student);
   const accessToken = useAuthStore(state => state.accessToken);
@@ -114,7 +83,7 @@ export default function StudentDashboardScreen() {
     setTab(DASHBOARD_TABS[pageIndex]);
   };
 
-  const handleSignOut = async () => {
+  const handleSignOut = useCallback(async () => {
     setSignOutError('');
     try {
       await signOut();
@@ -123,7 +92,15 @@ export default function StudentDashboardScreen() {
         'Secure sign-out could not clear the saved session. Try again before leaving this device.',
       );
     }
-  };
+  }, [signOut]);
+
+  const handleSignInRequired = useCallback(() => {
+    handleSignOut();
+  }, [handleSignOut]);
+
+  const handleRecorded = useCallback(() => {
+    setHistoryRefreshKey(key => key + 1);
+  }, []);
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
@@ -170,6 +147,10 @@ export default function StudentDashboardScreen() {
             >
               <DashboardPage
                 accessToken={accessToken}
+                historyRefreshKey={historyRefreshKey}
+                isVisible={tab === pageTab}
+                onRecorded={handleRecorded}
+                onSignInRequired={handleSignInRequired}
                 signOutError={signOutError}
                 student={student}
                 tab={pageTab}
@@ -208,11 +189,19 @@ export default function StudentDashboardScreen() {
 
 function DashboardPage({
   accessToken,
+  historyRefreshKey,
+  isVisible,
+  onRecorded,
+  onSignInRequired,
   signOutError,
   student,
   tab,
 }: {
   accessToken: string | null;
+  historyRefreshKey: number;
+  isVisible: boolean;
+  onRecorded: () => void;
+  onSignInRequired: () => void;
   signOutError: string;
   student: StudentProfile | null;
   tab: DashboardTab;
@@ -243,26 +232,32 @@ function DashboardPage({
         </View>
       </View>
 
-      <View style={styles.demoBanner}>
-        <Text style={styles.demoLabel}>DEMO PREVIEW</Text>
-        <Text style={styles.demoText}>
-          Attendance, camera, location, campus network, and sync records below
-          are sample-only. No attendance action is submitted.
-        </Text>
-      </View>
-
       {signOutError ? (
         <View accessibilityLiveRegion="polite" style={styles.errorBanner}>
           <Text style={styles.errorText}>{signOutError}</Text>
         </View>
       ) : null}
 
-      {tab === 'scan' ? <ScanPreview /> : null}
+      {tab === 'scan' ? (
+        <ScanPanel
+          accessToken={accessToken}
+          isVisible={isVisible}
+          onRecorded={onRecorded}
+          onSignInRequired={onSignInRequired}
+          student={student}
+        />
+      ) : null}
       {tab === 'scan' ? (
         <DeviceEnrollmentPanel accessToken={accessToken} student={student} />
       ) : null}
-      {tab === 'queue' ? <QueuePreview /> : null}
-      {tab === 'history' ? <HistoryPreview /> : null}
+      {tab === 'queue' ? <OfflineQueueNotice /> : null}
+      {tab === 'history' ? (
+        <HistoryPanel
+          accessToken={accessToken}
+          onSignInRequired={onSignInRequired}
+          refreshKey={historyRefreshKey}
+        />
+      ) : null}
     </ScrollView>
   );
 }
@@ -330,7 +325,9 @@ function DeviceEnrollmentPanel({
       return;
     }
     if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
-      setErrorMessage('Device enrollment is available only on Android and iOS.');
+      setErrorMessage(
+        'Device enrollment is available only on Android and iOS.',
+      );
       return;
     }
     setErrorMessage('');
@@ -418,114 +415,16 @@ function DeviceEnrollmentPanel({
   );
 }
 
-function ScanPreview() {
+function OfflineQueueNotice() {
   return (
-    <>
-      <View style={styles.sessionHeading}>
-        <View>
-          <Text style={styles.sectionEyebrow}>SAMPLE CLASS</Text>
-          <Text style={styles.sectionTitle}>CSC 412</Text>
-        </View>
-        <View style={styles.neutralPill}>
-          <Text style={styles.neutralPillText}>PREVIEW</Text>
-        </View>
-      </View>
-      <View style={styles.scannerPanel}>
-        <View style={styles.scanFrame}>
-          <MaterialIcons
-            accessible={false}
-            color={colors.darkText}
-            name="qr-code-scanner"
-            size={52}
-          />
-        </View>
-        <Text style={styles.scannerTitle}>QR scanner preview</Text>
-        <Text style={styles.scannerBody}>
-          Camera scanning is not connected in this demo. No QR code is read or
-          attendance recorded.
-        </Text>
-      </View>
-      <View style={styles.infoCard}>
-        <Text style={styles.infoTitle}>Next up</Text>
-        <Text style={styles.infoBody}>
-          Your real class and attendance status will appear here when the
-          attendance workflow is integrated.
-        </Text>
-      </View>
-    </>
-  );
-}
-
-function QueuePreview() {
-  return (
-    <>
-      <View style={styles.warningBanner}>
-        <Text style={styles.warningTitle}>Sample queue data</Text>
-        <Text style={styles.warningText}>
-          This preview does not inspect Wi-Fi, device location, or synchronize
-          records.
-        </Text>
-      </View>
-      <View style={styles.listHeading}>
-        <Text style={styles.listHeadingText}>Locally queued examples</Text>
-        <Text style={styles.countText}>{sampleQueue.length} samples</Text>
-      </View>
-      {sampleQueue.map(item => (
-        <View key={item.course} style={styles.recordCard}>
-          <View style={styles.recordTopRow}>
-            <Text style={styles.recordTitle}>{item.course}</Text>
-            <View style={styles.warningPill}>
-              <Text style={styles.warningPillText}>{item.status}</Text>
-            </View>
-          </View>
-          <Text style={styles.recordMeta}>{item.time} · Demo timestamp</Text>
-          <View style={styles.divider} />
-          <Text style={styles.recordDetail}>
-            Sample only · No campus sync or automatic approval is performed.
-          </Text>
-        </View>
-      ))}
-    </>
-  );
-}
-
-function HistoryPreview() {
-  return (
-    <>
-      <View style={styles.listHeading}>
-        <Text style={styles.listHeadingText}>Recent examples</Text>
-        <Text style={styles.countText}>{sampleHistory.length} samples</Text>
-      </View>
-      {sampleHistory.map(item => {
-        const statusStyle =
-          item.state === 'PRESENT'
-            ? styles.presentPill
-            : item.state === 'REJECTED'
-            ? styles.rejectedPill
-            : styles.reviewPill;
-        const statusTextStyle =
-          item.state === 'PRESENT'
-            ? styles.presentText
-            : item.state === 'REJECTED'
-            ? styles.rejectedText
-            : styles.reviewText;
-        return (
-          <View key={item.course} style={styles.recordCard}>
-            <View style={styles.recordTopRow}>
-              <Text style={styles.recordTitle}>{item.course}</Text>
-              <View style={[styles.statusPill, statusStyle]}>
-                <Text style={[styles.statusText, statusTextStyle]}>
-                  {item.state}
-                </Text>
-              </View>
-            </View>
-            <Text style={styles.recordMeta}>{item.time} · Sample</Text>
-            <View style={styles.divider} />
-            <Text style={styles.recordDetail}>{item.detail}</Text>
-          </View>
-        );
-      })}
-    </>
+    <View style={styles.infoCard} testID="queue-empty">
+      <Text style={styles.infoTitle}>No check-ins waiting</Text>
+      <Text style={styles.infoBody}>
+        Offline check-in is not available yet. If the attendance server cannot
+        be reached when you scan, nothing is saved on this phone; scan again
+        once you are connected.
+      </Text>
+    </View>
   );
 }
 
@@ -669,24 +568,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 3,
   },
-  demoBanner: {
-    borderRadius: 18,
-    backgroundColor: colors.primarySoft,
-    padding: 14,
-    marginBottom: 16,
-  },
-  demoLabel: {
-    color: colors.primaryText,
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.9,
-  },
-  demoText: {
-    color: colors.primaryText,
-    fontSize: 13,
-    lineHeight: 19,
-    marginTop: 5,
-  },
   errorBanner: {
     backgroundColor: colors.dangerSoft,
     borderRadius: 14,
@@ -697,69 +578,6 @@ const styles = StyleSheet.create({
     color: colors.danger,
     fontSize: 13,
     lineHeight: 19,
-  },
-  sessionHeading: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 2,
-    marginBottom: 12,
-  },
-  sectionEyebrow: {
-    color: colors.secondary,
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1,
-  },
-  sectionTitle: {
-    color: colors.text,
-    fontSize: 20,
-    fontWeight: '600',
-    marginTop: 3,
-  },
-  neutralPill: {
-    backgroundColor: colors.field,
-    borderRadius: 15,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-  },
-  neutralPillText: {
-    color: colors.secondary,
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.6,
-  },
-  scannerPanel: {
-    minHeight: 300,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.darkSurface,
-    borderRadius: 26,
-    padding: 24,
-  },
-  scanFrame: {
-    width: 108,
-    height: 108,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderColor: colors.border,
-    borderWidth: 2,
-    borderRadius: 22,
-    marginBottom: 21,
-  },
-  scannerTitle: {
-    color: colors.darkText,
-    fontSize: 17,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  scannerBody: {
-    color: colors.darkText,
-    fontSize: 13,
-    lineHeight: 20,
-    textAlign: 'center',
-    marginTop: 8,
-    maxWidth: 300,
   },
   infoCard: {
     backgroundColor: colors.surface,
@@ -803,115 +621,6 @@ const styles = StyleSheet.create({
     color: colors.surface,
     fontSize: 14,
     fontWeight: '600',
-  },
-  warningBanner: {
-    backgroundColor: colors.warningSoft,
-    borderRadius: 18,
-    padding: 15,
-    marginBottom: 18,
-  },
-  warningTitle: {
-    color: colors.warning,
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  warningText: {
-    color: colors.warning,
-    fontSize: 13,
-    lineHeight: 19,
-    marginTop: 4,
-  },
-  listHeading: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  listHeadingText: {
-    color: colors.secondary,
-    fontSize: 14,
-    fontWeight: '500',
-  },
-  countText: {
-    color: colors.secondary,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  recordCard: {
-    backgroundColor: colors.surface,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 17,
-    marginBottom: 13,
-  },
-  recordTopRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  recordTitle: {
-    flexShrink: 1,
-    color: colors.text,
-    fontSize: 17,
-    fontWeight: '500',
-  },
-  warningPill: {
-    backgroundColor: colors.warningSoft,
-    borderRadius: 16,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  warningPillText: {
-    color: colors.warning,
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.3,
-  },
-  recordMeta: {
-    color: colors.secondary,
-    fontSize: 13,
-    marginTop: 8,
-  },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: colors.border,
-    marginVertical: 13,
-  },
-  recordDetail: {
-    color: colors.secondary,
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  statusPill: {
-    borderRadius: 16,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  statusText: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.25,
-  },
-  presentPill: {
-    backgroundColor: colors.successSoft,
-  },
-  presentText: {
-    color: colors.success,
-  },
-  reviewPill: {
-    backgroundColor: colors.warningSoft,
-  },
-  reviewText: {
-    color: colors.warning,
-  },
-  rejectedPill: {
-    backgroundColor: colors.dangerSoft,
-  },
-  rejectedText: {
-    color: colors.danger,
   },
   bottomBar: {
     minHeight: 76,

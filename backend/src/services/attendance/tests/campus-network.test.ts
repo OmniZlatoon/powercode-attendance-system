@@ -9,6 +9,10 @@ vi.mock('../../../db/pool', () => ({
 
 import { createApp } from '../../../app';
 import { pool } from '../../../db/pool';
+import { normalizeSourceIp } from '../models/campus-network.model';
+import { createStudentAccessToken } from '../../identity/models/access-token';
+
+const auth = () => `Bearer ${createStudentAccessToken('LMUI-26-0001').token}`;
 
 const queryMock = vi.mocked(pool.query);
 const baselineJson = JSON.stringify({
@@ -25,6 +29,7 @@ beforeEach(() => {
   vi.stubEnv('CAMPUS_WIFI_BASELINE_JSON', baselineJson);
   vi.stubEnv('TRUSTED_PROXY_CIDRS', '');
   vi.stubEnv('TRUST_PROXY', 'false');
+  vi.stubEnv('JWT_SECRET', 'campus-network-test-secret-with-thirty-two-bytes');
   queryMock.mockReset();
 });
 
@@ -39,6 +44,7 @@ describe('offline campus network gate', () => {
 
     const response = await request(createApp())
       .post('/api/attendance/verify')
+      .set('authorization', auth())
       .set('x-forwarded-for', '192.0.2.25')
       .send({ sync_mode: 'OFFLINE_CAMPUS_SYNC' });
 
@@ -48,11 +54,12 @@ describe('offline campus network gate', () => {
     expect(queryMock.mock.calls[0][1]?.[1]).toEqual(['192.0.2.0/24']);
   });
 
-  it('passes an approved campus source only to the still-unimplemented verifier', async () => {
+  it('passes an approved campus source to the offline verifier, which is pending Wave 4', async () => {
     queryMock.mockResolvedValueOnce({ rows: [{ allowed: true }] } as never);
 
     const response = await request(createApp())
       .post('/api/attendance/verify')
+      .set('authorization', auth())
       .send({ sync_mode: 'OFFLINE_CAMPUS_SYNC' });
 
     expect(response.status).toBe(501);
@@ -68,6 +75,7 @@ describe('offline campus network gate', () => {
 
     const response = await request(createApp())
       .post('/api/attendance/verify')
+      .set('authorization', auth())
       .set('x-forwarded-for', '192.0.2.25')
       .send({ sync_mode: 'OFFLINE_CAMPUS_SYNC' });
 
@@ -78,9 +86,11 @@ describe('offline campus network gate', () => {
   it('does not apply the offline campus gate to online submissions', async () => {
     const response = await request(createApp())
       .post('/api/attendance/verify')
+      .set('authorization', auth())
       .send({ sync_mode: 'ONLINE_REALTIME' });
 
-    expect(response.status).toBe(501);
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('INVALID_ATTENDANCE_VERIFICATION');
     expect(queryMock).not.toHaveBeenCalled();
   });
 
@@ -89,10 +99,31 @@ describe('offline campus network gate', () => {
 
     const response = await request(createApp())
       .post('/api/attendance/verify')
+      .set('authorization', auth())
       .send({ sync_mode: 'OFFLINE_CAMPUS_SYNC' });
 
     expect(response.status).toBe(503);
     expect(response.body.error.code).toBe('CAMPUS_BASELINE_NOT_CONFIGURED');
     expect(queryMock).not.toHaveBeenCalled();
+  });
+
+  it('normalizes IPv4-mapped IPv6 sources so campus IPv4 ranges match', () => {
+    expect(normalizeSourceIp('::ffff:192.0.2.10')).toBe('192.0.2.10');
+    expect(normalizeSourceIp('::FFFF:192.0.2.10')).toBe('192.0.2.10');
+    expect(normalizeSourceIp('192.0.2.10')).toBe('192.0.2.10');
+    expect(normalizeSourceIp('2001:db8::1')).toBe('2001:db8::1');
+    expect(normalizeSourceIp('not-an-ip')).toBeNull();
+    expect(normalizeSourceIp(undefined)).toBeNull();
+  });
+
+  it('checks the normalized IPv4 form of a mapped source address', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{ allowed: true }] } as never);
+
+    await request(createApp())
+      .post('/api/attendance/verify')
+      .set('authorization', auth())
+      .send({ sync_mode: 'OFFLINE_CAMPUS_SYNC' });
+
+    expect(String(queryMock.mock.calls[0][1]?.[0])).not.toMatch(/^::ffff:/i);
   });
 });

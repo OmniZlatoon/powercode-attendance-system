@@ -1,6 +1,6 @@
 # Attendance API Contract - Approved Wave 0 Baseline
 
-**Status:** Approved contract baseline, revised 25 December 2026. This is not an implementation claim for routes still marked planned. Attendance, roster, history, review, manual-exception, staff-list/role-update, and audit-list handlers remain `501 NOT_IMPLEMENTED` until their implementation waves.
+**Status:** Approved contract baseline, revised 25 December 2026. This is not an implementation claim for routes still marked planned. The online attendance challenge and verification (Wave 2) and student attendance history (Wave 3) are implemented. Offline-sync verification, roster, review, manual-exception, staff-list/role-update, and audit-list handlers remain `501 NOT_IMPLEMENTED` until their implementation waves.
 
 **Authority:** The SRS defines product behavior. This contract records the approved wire baseline. Keep OpenAPI, clients, and implementations aligned with it; change it through reviewed API-contract updates.
 
@@ -112,9 +112,11 @@ Success returns `{ "student": { "matricule_number", "deleted": true, "deleted_re
 
 Request: `{ "qr_token": "<projected EdDSA JWT>" }`.
 
-`201` response: `{ "challenge_id": "<decimal id>", "nonce": "<base64url 32-byte nonce>", "expires_at": "<UTC timestamp>" }`. The mobile app decodes the nonce and signs those exact bytes with its enrolled P-256 key. The server binds the challenge to the authenticated student, active device, session, and validated QR token. Errors: `400` malformed/invalid token, `401` missing/invalid student token, `403` ineligible student/device, `404` unknown session, `409` closed session or unusable QR, `429` rate limit, `501` not implemented.
+`201` response: `{ "challenge_id": "<decimal id>", "nonce": "<base64url 32-byte nonce>", "expires_at": "<UTC timestamp>" }`. The mobile app decodes the nonce and signs those exact bytes with its enrolled P-256 key. The server binds the challenge to the authenticated student, active device, session, and validated QR token. **Implemented 2026-12-27.** The nonce expires 45 seconds after issue. A retry with the same QR token before the challenge is consumed replaces the nonce on the same challenge row, so a lost response does not lock the student out; the earlier nonce stops working. Errors: `400 INVALID_ATTENDANCE_CHALLENGE` or `400 INVALID_QR_TOKEN`, `401` missing/invalid student token, `403 STUDENT_ACCESS_REQUIRED` or `403 ACTIVE_DEVICE_REQUIRED`, `404 SESSION_NOT_FOUND`, `409 QR_TOKEN_EXPIRED`, `409 QR_TOKEN_ALREADY_USED`, `409 SESSION_NOT_OPEN`, `409 ATTENDANCE_ALREADY_RECORDED`, `429` rate limit, `503 QR_SIGNING_UNAVAILABLE`. Invalid-signature, expired, and replayed QR tokens and inactive devices are audit-logged. Responses carry `Server-Timing: app;dur=<ms>`.
 
 ### `POST /api/attendance/verify` — Student
+
+**`ONLINE_REALTIME` implemented 2026-12-27; `OFFLINE_CAMPUS_SYNC` returns `501` until Wave 4.** Online errors: `401 INVALID_ATTENDANCE_SIGNATURE`, `403 ACTIVE_DEVICE_REQUIRED`, `404 CHALLENGE_NOT_FOUND`, `409 CHALLENGE_ALREADY_USED`, `409 CHALLENGE_EXPIRED`, `409 SESSION_NOT_OPEN`, `409 ATTENDANCE_ALREADY_RECORDED`, `503 CAMPUS_BASELINE_NOT_CONFIGURED`, plus `400` codes for malformed input. Every rejection after the challenge is found consumes it and is audit-logged in the same transaction. The Wi-Fi signal is verified only when the server-observed source IP is inside the session's `wifi_subnet` and the reported SSID/BSSID pair is in the campus baseline (see traceability D-10). `scanned_at` is the server time the challenge was issued.
 
 The request is a discriminated union on `sync_mode`. Both variants carry `gps` and `wifi` evidence objects or `null` when unavailable. GPS contains `latitude`, `longitude`, and nullable `accuracyM`; Wi-Fi contains `connected`, nullable `ssid`, and nullable `bssid`. Missing or inconclusive evidence is evaluated as `REVIEW_REQUIRED`, not silently treated as success. Raw Wi-Fi identifiers are transient inputs, not stored fields.
 
@@ -160,7 +162,7 @@ Request: `{ "matricule_number": "...", "session_id": "<decimal id>", "reason": "
 
 ### `GET /api/attendance/history` — Student, caller-scoped
 
-Query: `limit`, `offset`. The server derives the student from the bearer token; clients cannot request another student's history. Response: `{ "items": [ attendance record joined with course_name and course_code ], "pagination": { "limit", "offset", "has_more" } }`. Do not include raw presence telemetry or audit metadata. Errors: `400` invalid pagination, `401` unauthenticated, `501` not implemented.
+Query: `limit`, `offset`. The server derives the student from the bearer token; clients cannot request another student's history. Response: `{ "items": [ attendance record joined with course_name and course_code ], "pagination": { "limit", "offset", "has_more" } }`. Records are ordered newest first (`recorded_at DESC, id DESC`); `limit` is 1–100 (default 50) and `offset` is 0 or more (default 0). Do not include raw presence telemetry, device IDs, or audit metadata. Errors: `400 INVALID_PAGINATION`, `401` unauthenticated, `403 STUDENT_ACCESS_REQUIRED` for staff tokens. **Implemented (Wave 3).**
 
 ### `GET /api/staff` — SUPER_ADMIN
 

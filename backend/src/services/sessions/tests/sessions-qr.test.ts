@@ -36,12 +36,13 @@ describe('rotating session QR requirements', () => {
     expect(response.status).toBe(401);
   });
 
-  it('does not accept replayed QR verification as successful', async () => {
+  it('does not accept unauthenticated QR verification attempts', async () => {
     const payload = { session_id: '12', qr_token_id: 'same-token' };
     const first = await request(app).post('/api/attendance/verify').send(payload);
     const second = await request(app).post('/api/attendance/verify').send(payload);
 
-    expect(first.status).toBe(501);
-    expect(second.status).toBe(501);
+    expect(first.status).toBe(401);
+    expect(second.status).toBe(401);
+    expect(queryMock).not.toHaveBeenCalled();
   });
 });

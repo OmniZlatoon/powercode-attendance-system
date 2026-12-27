@@ -125,13 +125,16 @@ Resolve these in Wave 0; they are not permission to guess:
 
 **Requirements:** FR-13–FR-14 and FR-19–FR-20; backend prerequisite for Waves 3–4.
 
+**Status:** Online backend implemented 2026-12-27. `POST /api/attendance/challenges` and the `ONLINE_REALTIME` variant of `POST /api/attendance/verify` are implemented behind `requireStudent`. The `OFFLINE_CAMPUS_SYNC` variant still passes the campus gate and then returns `501` until Wave 4. Backend suite passes (**446/446**), and a throwaway-PostgreSQL end-to-end run passed **22/22** checks covering the happy path, replay, retry, per-student QR scope, concurrency, session closure, and audit contents. The Wi-Fi conclusive-rejection rule is recorded as proposal D-10 pending product-owner confirmation. The client `<3s` target is not claimed; responses carry `Server-Timing` for Wave 3/7 measurement.
+
 **Work**
 
-- Replace attendance challenge/verify `501` handlers with validation and service/model behavior using the existing database and security helpers.
-- Validate signed QR token, session state, student/device ownership and active status, one-time nonce, signature, expiry, and server time. Never accept client time as authoritative.
-- Atomically consume the challenge/token and insert one attendance record under the uniqueness constraint; write the required audit event in the same transaction. Concurrent duplicates must not create multiple records.
-- Implement the approved presence verdict rules: all configured signals verified → `PRESENT`; all conclusively false → `REJECTED`; mixed or missing/inconclusive → `REVIEW_REQUIRED`. An off-campus offline-sync request remains an independent hard rejection. Keep these cases explicit and testable.
-- Return stable, documented errors and useful client-safe outcomes; do not leak key material, credentials, raw location, or Wi-Fi metadata in logs/errors.
+- [x] Replace attendance challenge/verify `501` handlers with validation and service/model behavior using the existing database and security helpers. Offline verification remains Wave 4.
+- [x] Validate signed QR token, session state, student/device ownership and active status, one-time nonce, signature, expiry, and server time. Never accept client time as authoritative.
+- [x] Atomically consume the challenge/token and insert one attendance record under the uniqueness constraint; write the required audit event in the same transaction. Concurrent duplicates must not create multiple records.
+- [x] Implement the approved presence verdict rules: all configured signals verified → `PRESENT`; all conclusively false → `REJECTED`; mixed or missing/inconclusive → `REVIEW_REQUIRED`. An off-campus offline-sync request remains an independent hard rejection. Keep these cases explicit and testable.
+- [x] Return stable, documented errors and useful client-safe outcomes; do not leak key material, credentials, raw location, or Wi-Fi metadata in logs/errors.
+- [x] Normalize IPv4-mapped IPv6 source addresses before campus CIDR checks; previously a dual-stack server could never match an IPv4 campus range.
 
 **DoD / output**
 
@@ -145,13 +148,17 @@ Resolve these in Wave 0; they are not permission to guess:
 
 **Requirements:** FR-12–FR-14, FR-21 student-visible data, NFR-06–NFR-07.
 
+**Status:** Code complete 2026-12-27; on-device acceptance pending. `GET /api/attendance/history` is implemented (backend **460/460**, throwaway-PostgreSQL run **26/26**). The mobile app scans with VisionCamera plus `react-native-vision-camera-barcode-scanner` (VisionCamera 5 core cannot scan QR codes on Android), captures presence at scan time, runs the online check-in, and shows server history. Mobile typecheck and lint pass, and Jest passes **147/147**. The demo banner, sample queue, and sample history are removed. Still open: a native rebuild and an end-to-end run on a registered Android device, an iOS build on a Mac (deployment target raised to 15.5 for ML Kit), and the iOS Wi-Fi information entitlement (without it iOS sends no SSID/BSSID, so its records go to review).
+
 **Work**
 
-- Replace sample scanner preview with permission-aware VisionCamera QR scanning and strict token parsing.
-- Capture supported scan-time location and network evidence with clear permission-denied/unavailable handling; transmit only fields allowed by the approved privacy policy.
-- Implement the native biometric signing operation and wire QR → online challenge (3,000 ms abort) → biometric signature → verification → authoritative result.
-- Replace sample history with authenticated server-backed attendance data. Represent pending, accepted, review, rejected, and recoverable error states without inventing records.
-- Prevent duplicate submissions from repeated scans, navigation, retries, or lost responses; handle token expiration and interrupted biometric prompts.
+- [x] Replace sample scanner preview with permission-aware VisionCamera QR scanning and strict token parsing.
+- [x] Capture supported scan-time location and network evidence with clear permission-denied/unavailable handling; transmit only fields allowed by the approved privacy policy. Mock-location fixes are discarded.
+- [x] Add native raw-byte nonce signing (`signAttendanceNonce`) on Android and iOS. Android unit tests pass; iOS compile and device checks remain.
+- [x] Wire QR → online challenge (3,000 ms abort) → biometric signature → verification → authoritative result.
+- [x] Replace sample history with authenticated server-backed attendance data. Represent pending, accepted, review, rejected, and recoverable error states without inventing records.
+- [x] Prevent duplicate submissions from repeated scans, navigation, retries, or lost responses; handle token expiration and interrupted biometric prompts.
+- [ ] Rebuild and install the app; complete the online flow end to end on a registered Android device, including cancellation, expired QR, denied location, and a lost response. Build and run on iOS.
 
 **DoD / output**
 

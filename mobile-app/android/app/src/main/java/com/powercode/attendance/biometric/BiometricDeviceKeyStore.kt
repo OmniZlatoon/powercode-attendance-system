@@ -262,13 +262,20 @@ internal object BiometricDeviceKeyStore {
     )
   }
 
-  @Synchronized
   fun prepareActiveSignature(
     context: Context,
     studentId: String,
     message: String,
+  ): BiometricSigningOperation =
+    prepareActiveSignature(context, studentId, message.toByteArray(StandardCharsets.UTF_8))
+
+  @Synchronized
+  fun prepareActiveSignature(
+    context: Context,
+    studentId: String,
+    payload: ByteArray,
   ): BiometricSigningOperation {
-    if (message.isEmpty() || message.toByteArray(StandardCharsets.UTF_8).size > 65_536) {
+    if (payload.isEmpty() || payload.size > 65_536) {
       throw DeviceKeyException(
         "INVALID_SIGNING_PAYLOAD",
         "The biometric signing payload is invalid.",
@@ -304,7 +311,7 @@ internal object BiometricDeviceKeyStore {
         Signature.getInstance("SHA256withECDSA").apply {
           initSign(privateKey)
         },
-        message.toByteArray(StandardCharsets.UTF_8),
+        payload.copyOf(),
         registration.keyId,
       )
     } catch (error: Exception) {
