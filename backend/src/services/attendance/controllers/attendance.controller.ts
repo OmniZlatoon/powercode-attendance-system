@@ -15,8 +15,10 @@ import {
 } from '../models/attendance-verification.model';
 import { requireCampusWifiBaseline } from '../models/campus-baseline';
 import { pool } from '../../../db/pool';
+import { listStudentAttendanceHistory } from '../models/attendance-history.model';
 import {
   parseAttendanceChallengeInput,
+  parseHistoryPagination,
   parseOnlineVerificationInput,
 } from './attendance-input';
 
@@ -115,4 +117,15 @@ export const verifyAttendance: RequestHandler = async (request, response) => {
   const attendance = await verifyOnlineAttendance(matriculeNumber, input, request.ip, baseline);
   setServerTiming(response, startedAt);
   response.set('Cache-Control', 'no-store').status(201).json({ attendance });
+};
+
+/** Returns the authenticated student's own attendance records (FR-21). */
+export const getAttendanceHistory: RequestHandler = async (request, response) => {
+  const matriculeNumber = requireStudentMatricule(response.locals.studentPrincipal);
+  const { limit, offset } = parseHistoryPagination(request.query);
+  const page = await listStudentAttendanceHistory(matriculeNumber, limit, offset);
+  response
+    .set('Cache-Control', 'no-store')
+    .status(200)
+    .json({ items: page.items, pagination: { limit, offset, has_more: page.has_more } });
 };

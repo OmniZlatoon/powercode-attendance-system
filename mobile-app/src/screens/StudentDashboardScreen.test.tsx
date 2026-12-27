@@ -7,9 +7,10 @@ import StudentDashboardScreen from './StudentDashboardScreen';
 import { useAuthStore } from '../state/authStore';
 import type { StudentProfile } from '../services/api';
 import { colors } from '../theme';
-import { getMyBiometricDevice } from '../services/api';
+import { getAttendanceHistory, getMyBiometricDevice } from '../services/api';
 import { registerDeviceForCurrentPlatform } from '../services/device-enrollment';
 import { activateRegisteredDeviceKey } from '../native/biometricAttendance';
+import { requestLocationPermission } from '../services/presence-capture';
 
 jest.mock('react-native-keychain', () => ({
   ACCESSIBLE: { WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'local-only' },
@@ -28,7 +29,44 @@ jest.mock('react-native-safe-area-context', () => {
 });
 
 jest.mock('../services/api', () => ({
+  ApiClientError: jest.requireActual('../services/api').ApiClientError,
+  getAttendanceHistory: jest.fn(),
   getMyBiometricDevice: jest.fn(),
+}));
+
+const mockCamera = {
+  hasPermission: true,
+  canRequestPermission: false,
+  requestPermission: jest.fn(),
+};
+jest.mock('react-native-vision-camera', () => ({
+  useCameraPermission: () => mockCamera,
+}));
+
+// The live camera is native-only; tests drive its `onScanned` callback.
+const mockCameraProps: {
+  current: null | { onScanned: (value: string) => void };
+} = {
+  current: null,
+};
+jest.mock('./dashboard/QrCameraView', () => {
+  const ReactRuntime = require('react');
+  const Native = require('react-native');
+  return function MockQrCameraView(props: {
+    onScanned: (value: string) => void;
+  }) {
+    mockCameraProps.current = props;
+    return ReactRuntime.createElement(Native.View, { testID: 'qr-camera' });
+  };
+});
+
+const mockRunCheckIn = jest.fn();
+jest.mock('../services/check-in', () => ({
+  createCheckInController: () => ({ isBusy: () => false, run: mockRunCheckIn }),
+}));
+
+jest.mock('../services/presence-capture', () => ({
+  requestLocationPermission: jest.fn(),
 }));
 
 jest.mock('../services/device-enrollment', () => ({
@@ -42,6 +80,53 @@ jest.mock('../native/biometricAttendance', () => ({
 const getMyDevice = jest.mocked(getMyBiometricDevice);
 const registerDevice = jest.mocked(registerDeviceForCurrentPlatform);
 const activateRegisteredKey = jest.mocked(activateRegisteredDeviceKey);
+const getHistory = jest.mocked(getAttendanceHistory);
+const requestLocation = jest.mocked(requestLocationPermission);
+
+const historyItem = {
+  id: '9',
+  session_id: '44',
+  sync_mode: 'ONLINE_REALTIME' as const,
+  status: 'REVIEW_REQUIRED' as const,
+  signature_verified: true,
+  gps_verified: true,
+  wifi_verified: null,
+  scanned_at: '2026-12-01T08:00:00.000Z',
+  recorded_at: '2026-12-01T08:00:01.000Z',
+  course_name: 'Software Construction',
+  course_code: 'SWE301',
+};
+
+async function renderDashboard() {
+  let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
+  await ReactTestRenderer.act(async () => {
+    renderer = ReactTestRenderer.create(
+      <SafeAreaProvider>
+        <StudentDashboardScreen />
+      </SafeAreaProvider>,
+    );
+    await new Promise<void>(resolve => setImmediate(resolve));
+  });
+  return renderer!;
+}
+
+function countHost(
+  renderer: ReactTestRenderer.ReactTestRenderer,
+  testID: string,
+) {
+  return renderer.root.findAll(
+    node => node.props.testID === testID && typeof node.type === 'string',
+  ).length;
+}
+
+async function press(
+  renderer: ReactTestRenderer.ReactTestRenderer,
+  testID: string,
+) {
+  await ReactTestRenderer.act(async () => {
+    await renderer.root.findByProps({ testID }).props.onPress();
+  });
+}
 
 const profile: StudentProfile = {
   matricule_number: 'LMUI-26-0001',
@@ -61,8 +146,19 @@ function visibleText(renderer: ReactTestRenderer.ReactTestRenderer): string {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+  Object.defineProperty(Platform, 'OS', {
+    configurable: true,
+    value: 'android',
+  });
   activateRegisteredKey.mockResolvedValue(undefined);
+  mockCamera.hasPermission = true;
+  mockCamera.canRequestPermission = false;
+  mockCameraProps.current = null;
+  requestLocation.mockResolvedValue('granted');
+  getHistory.mockResolvedValue({
+    items: [],
+    pagination: { limit: 20, offset: 0, has_more: false },
+  });
   getMyDevice.mockResolvedValue({
     id: '31',
     platform: 'ANDROID',
@@ -78,34 +174,141 @@ beforeEach(() => {
   });
 });
 
-it('shows clearly labeled sample data across all dashboard pages', async () => {
-  let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
-  await ReactTestRenderer.act(async () => {
-    renderer = ReactTestRenderer.create(
-      <SafeAreaProvider>
-        <StudentDashboardScreen />
-      </SafeAreaProvider>,
-    );
-    await new Promise<void>(resolve => setImmediate(resolve));
+it('shows no sample attendance anywhere in the dashboard', async () => {
+  const renderer = await renderDashboard();
+  const content = visibleText(renderer);
+  expect(content).not.toMatch(/DEMO|Demo record|sample/i);
+  expect(content).toContain('Scan attendance code');
+  expect(content).toContain('No check-ins waiting');
+  expect(content).toContain('No attendance yet');
+  expect(getHistory).toHaveBeenCalledWith('signed-token', { limit: 20 });
+});
+
+it('lists server-confirmed history with its verdict and evidence', async () => {
+  getHistory.mockResolvedValue({
+    items: [historyItem],
+    pagination: { limit: 20, offset: 0, has_more: false },
   });
-  const content = visibleText(renderer!);
-  expect(content).toContain('DEMO PREVIEW');
-  expect(content).toContain('Camera scanning is not connected');
-  expect(content).toContain('Sample queue data');
-  expect(content).toContain('No campus sync');
-  expect(content).toContain('Recent examples');
-  expect(content).toContain('Demo record');
+  const renderer = await renderDashboard();
+  const content = visibleText(renderer);
+  expect(content).toContain('SWE301');
+  expect(content).toContain('REVIEW REQUIRED');
+  expect(content).toContain('Network not confirmed');
+});
+
+it('shows a history load error instead of inventing records', async () => {
+  getHistory.mockRejectedValue(new Error('Could not reach the server.'));
+  const renderer = await renderDashboard();
+  expect(
+    renderer.root.findByProps({ testID: 'history-error' }).props.children,
+  ).toBe('Could not reach the server.');
+  expect(visibleText(renderer)).not.toContain('No attendance yet');
+});
+
+it('scans, checks in, shows the server verdict, and reloads history', async () => {
+  mockRunCheckIn.mockResolvedValue({
+    kind: 'recorded',
+    attendance: { ...historyItem, status: 'PRESENT', wifi_verified: true },
+    presence: null,
+    reconciled: false,
+    timings: null,
+  });
+  const renderer = await renderDashboard();
+
+  await press(renderer, 'scan-start');
+  expect(requestLocation).toHaveBeenCalled();
+  expect(countHost(renderer, 'qr-camera')).toBe(1);
+
+  await ReactTestRenderer.act(async () => {
+    await (mockCameraProps.current!.onScanned('scanned.qr.value') as unknown);
+  });
+
+  expect(mockRunCheckIn).toHaveBeenCalledWith(
+    expect.objectContaining({
+      rawQr: 'scanned.qr.value',
+      accessToken: 'signed-token',
+      matriculeNumber: profile.matricule_number,
+    }),
+  );
+  expect(countHost(renderer, 'qr-camera')).toBe(0);
+  expect(
+    renderer.root.findByProps({ testID: 'scan-outcome-title' }).props.children,
+  ).toBe('You’re checked in');
+  expect(getHistory).toHaveBeenCalledTimes(2);
+});
+
+it('explains a review verdict using the server evidence flags', async () => {
+  mockRunCheckIn.mockResolvedValue({
+    kind: 'recorded',
+    attendance: { ...historyItem, gps_verified: false, wifi_verified: null },
+    presence: null,
+    reconciled: false,
+    timings: null,
+  });
+  const renderer = await renderDashboard();
+  await press(renderer, 'scan-start');
+  await ReactTestRenderer.act(async () => {
+    await (mockCameraProps.current!.onScanned('qr') as unknown);
+  });
+  const content = visibleText(renderer);
+  expect(content).toContain('Recorded for review');
+  expect(content).toContain('Your location was outside the classroom area.');
+  expect(content).toContain('The classroom network could not be confirmed.');
+});
+
+it('offers a rescan after a failed check-in and records nothing', async () => {
+  mockRunCheckIn.mockResolvedValue({
+    kind: 'failed',
+    code: 'ONLINE_UNAVAILABLE',
+    action: 'retry',
+    message: 'The attendance server did not respond within 3 seconds.',
+  });
+  const renderer = await renderDashboard();
+  await press(renderer, 'scan-start');
+  await ReactTestRenderer.act(async () => {
+    await (mockCameraProps.current!.onScanned('qr') as unknown);
+  });
+  expect(visibleText(renderer)).toContain('Server unavailable');
+  expect(getHistory).toHaveBeenCalledTimes(1);
+
+  await press(renderer, 'scan-outcome-primary');
+  expect(countHost(renderer, 'qr-camera')).toBe(1);
+});
+
+it('does not open the camera without permission', async () => {
+  mockCamera.hasPermission = false;
+  mockCamera.canRequestPermission = true;
+  mockCamera.requestPermission.mockResolvedValue(false);
+  const renderer = await renderDashboard();
+  await press(renderer, 'scan-start');
+  expect(countHost(renderer, 'qr-camera')).toBe(0);
+  expect(visibleText(renderer)).toContain('Camera access is off');
+  expect(requestLocation).not.toHaveBeenCalled();
+});
+
+it('warns that a check-in will need review when location is refused', async () => {
+  requestLocation.mockResolvedValue('denied');
+  const renderer = await renderDashboard();
+  await press(renderer, 'scan-start');
+  expect(countHost(renderer, 'location-notice')).toBe(1);
+  expect(countHost(renderer, 'qr-camera')).toBe(1);
+});
+
+it('closes the camera when the student leaves the scan tab', async () => {
+  const renderer = await renderDashboard();
+  await press(renderer, 'scan-start');
+  expect(countHost(renderer, 'qr-camera')).toBe(1);
+  await press(renderer, 'dashboard-tab-history');
+  expect(countHost(renderer, 'qr-camera')).toBe(0);
 });
 
 it('lets an existing account enroll when no active device is registered', async () => {
-  getMyDevice
-    .mockResolvedValueOnce(null)
-    .mockResolvedValueOnce({
-      id: '32',
-      platform: 'ANDROID',
-      key_id: 'b'.repeat(64),
-      status: 'ACTIVE',
-    });
+  getMyDevice.mockResolvedValueOnce(null).mockResolvedValueOnce({
+    id: '32',
+    platform: 'ANDROID',
+    key_id: 'b'.repeat(64),
+    status: 'ACTIVE',
+  });
   registerDevice.mockResolvedValue(undefined);
   let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
   await ReactTestRenderer.act(async () => {

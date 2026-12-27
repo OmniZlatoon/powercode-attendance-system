@@ -148,14 +148,17 @@ Resolve these in Wave 0; they are not permission to guess:
 
 **Requirements:** FR-12–FR-14, FR-21 student-visible data, NFR-06–NFR-07.
 
+**Status:** Code complete 2026-12-27; on-device acceptance pending. `GET /api/attendance/history` is implemented (backend **460/460**, throwaway-PostgreSQL run **26/26**). The mobile app scans with VisionCamera plus `react-native-vision-camera-barcode-scanner` (VisionCamera 5 core cannot scan QR codes on Android), captures presence at scan time, runs the online check-in, and shows server history. Mobile typecheck and lint pass, and Jest passes **147/147**. The demo banner, sample queue, and sample history are removed. Still open: a native rebuild and an end-to-end run on a registered Android device, an iOS build on a Mac (deployment target raised to 15.5 for ML Kit), and the iOS Wi-Fi information entitlement (without it iOS sends no SSID/BSSID, so its records go to review).
+
 **Work**
 
-- Replace sample scanner preview with permission-aware VisionCamera QR scanning and strict token parsing.
-- Capture supported scan-time location and network evidence with clear permission-denied/unavailable handling; transmit only fields allowed by the approved privacy policy.
+- [x] Replace sample scanner preview with permission-aware VisionCamera QR scanning and strict token parsing.
+- [x] Capture supported scan-time location and network evidence with clear permission-denied/unavailable handling; transmit only fields allowed by the approved privacy policy. Mock-location fixes are discarded.
 - [x] Add native raw-byte nonce signing (`signAttendanceNonce`) on Android and iOS. Android unit tests pass; iOS compile and device checks remain.
-- Wire QR → online challenge (3,000 ms abort) → biometric signature → verification → authoritative result.
-- Replace sample history with authenticated server-backed attendance data. Represent pending, accepted, review, rejected, and recoverable error states without inventing records.
-- Prevent duplicate submissions from repeated scans, navigation, retries, or lost responses; handle token expiration and interrupted biometric prompts.
+- [x] Wire QR → online challenge (3,000 ms abort) → biometric signature → verification → authoritative result.
+- [x] Replace sample history with authenticated server-backed attendance data. Represent pending, accepted, review, rejected, and recoverable error states without inventing records.
+- [x] Prevent duplicate submissions from repeated scans, navigation, retries, or lost responses; handle token expiration and interrupted biometric prompts.
+- [ ] Rebuild and install the app; complete the online flow end to end on a registered Android device, including cancellation, expired QR, denied location, and a lost response. Build and run on iOS.
 
 **DoD / output**
 

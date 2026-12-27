@@ -1,6 +1,6 @@
 # Attendance API Contract - Approved Wave 0 Baseline
 
-**Status:** Approved contract baseline, revised 25 December 2026. This is not an implementation claim for routes still marked planned. Attendance, roster, history, review, manual-exception, staff-list/role-update, and audit-list handlers remain `501 NOT_IMPLEMENTED` until their implementation waves.
+**Status:** Approved contract baseline, revised 25 December 2026. This is not an implementation claim for routes still marked planned. The online attendance challenge and verification (Wave 2) and student attendance history (Wave 3) are implemented. Offline-sync verification, roster, review, manual-exception, staff-list/role-update, and audit-list handlers remain `501 NOT_IMPLEMENTED` until their implementation waves.
 
 **Authority:** The SRS defines product behavior. This contract records the approved wire baseline. Keep OpenAPI, clients, and implementations aligned with it; change it through reviewed API-contract updates.
 
@@ -162,7 +162,7 @@ Request: `{ "matricule_number": "...", "session_id": "<decimal id>", "reason": "
 
 ### `GET /api/attendance/history` — Student, caller-scoped
 
-Query: `limit`, `offset`. The server derives the student from the bearer token; clients cannot request another student's history. Response: `{ "items": [ attendance record joined with course_name and course_code ], "pagination": { "limit", "offset", "has_more" } }`. Do not include raw presence telemetry or audit metadata. Errors: `400` invalid pagination, `401` unauthenticated, `501` not implemented.
+Query: `limit`, `offset`. The server derives the student from the bearer token; clients cannot request another student's history. Response: `{ "items": [ attendance record joined with course_name and course_code ], "pagination": { "limit", "offset", "has_more" } }`. Records are ordered newest first (`recorded_at DESC, id DESC`); `limit` is 1–100 (default 50) and `offset` is 0 or more (default 0). Do not include raw presence telemetry, device IDs, or audit metadata. Errors: `400 INVALID_PAGINATION`, `401` unauthenticated, `403 STUDENT_ACCESS_REQUIRED` for staff tokens. **Implemented (Wave 3).**
 
 ### `GET /api/staff` — SUPER_ADMIN
 

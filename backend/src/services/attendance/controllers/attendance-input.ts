@@ -152,3 +152,34 @@ export function parseOnlineVerificationInput(value: unknown): OnlineVerification
     wifi: parseWifi(value.wifi),
   };
 }
+
+export interface HistoryPagination {
+  limit: number;
+  offset: number;
+}
+
+function parsePageValue(
+  value: unknown,
+  defaultValue: number,
+  minimum: number,
+  maximum: number,
+): number {
+  if (value === undefined) return defaultValue;
+  if (typeof value !== 'string' || !/^(0|[1-9]\d{0,15})$/.test(value)) {
+    return invalid('INVALID_PAGINATION', 'Pagination parameters are invalid.');
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < minimum || parsed > maximum) {
+    return invalid('INVALID_PAGINATION', 'Pagination parameters are invalid.');
+  }
+  return parsed;
+}
+
+/** Parses `limit` (1-100, default 50) and `offset` (>= 0, default 0). */
+export function parseHistoryPagination(query: unknown): HistoryPagination {
+  const values = isRecord(query) ? query : {};
+  return {
+    limit: parsePageValue(values.limit, 50, 1, 100),
+    offset: parsePageValue(values.offset, 0, 0, Number.MAX_SAFE_INTEGER),
+  };
+}

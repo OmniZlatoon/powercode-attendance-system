@@ -5,6 +5,32 @@ that affect development, builds, or app behavior.
 
 ## Unreleased
 
+### Online check-in and history
+
+- The Scan QR tab now opens the camera and scans the lecturer's attendance
+  code using `react-native-vision-camera-barcode-scanner` 5.2.5, because the
+  VisionCamera 5 core cannot scan QR codes on Android. A native rebuild is
+  required.
+- Check-in runs the QR code through the server challenge (aborted after
+  3 seconds), a biometric signature over the nonce, and verification, then
+  shows the server's verdict: present, recorded for review (with the reason),
+  or rejected. Nothing is shown as recorded unless the server returned it.
+- One check-in runs at a time, and a code whose verification was already sent
+  is not submitted again. A lost verification reply is retried once and then
+  checked against History.
+- One GPS fix and the connected Wi-Fi SSID/BSSID are captured at scan time.
+  Camera and location permission are requested before the camera opens;
+  refusing location still allows a check-in, which then goes to review.
+  Mock-location fixes are not sent.
+- History shows the student's records from the server, with paging, refresh,
+  and empty and error states. The demo banner, sample queue, and sample
+  history are removed; the Sync Queue tab says that offline check-in is not
+  available yet.
+- iOS deployment target raised from 15.1 to 15.5, which ML Kit barcode
+  scanning requires. Run `pod install` before the next iOS build.
+- Jest loads shared mocks for the camera, scanner, location, and NetInfo
+  modules from `src/config/jest-native-mocks.js`.
+
 ### Online attendance signing
 
 - Add native `signAttendanceNonce` on Android and iOS, exposed as

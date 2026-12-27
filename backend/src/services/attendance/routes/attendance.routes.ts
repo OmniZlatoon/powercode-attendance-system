@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { requireStudent } from '../../identity/middleware/student-auth.middleware';
 import {
   createAttendanceChallenge,
+  getAttendanceHistory,
   handleAttendanceRequest,
   verifyAttendance,
 } from '../controllers/attendance.controller';
@@ -18,4 +19,4 @@ attendanceRoutes.post(
 );
 attendanceRoutes.patch('/attendance/:id/review', handleAttendanceRequest);
 attendanceRoutes.post('/attendance/manual-exception', handleAttendanceRequest);
-attendanceRoutes.get('/attendance/history', handleAttendanceRequest);
+attendanceRoutes.get('/attendance/history', requireStudent, getAttendanceHistory);

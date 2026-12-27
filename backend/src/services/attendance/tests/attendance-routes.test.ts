@@ -20,6 +20,13 @@ afterEach(() => {
 });
 
 describe('attendance API routes', () => {
+  it('GET /api/attendance/history requires a student bearer token', async () => {
+    const response = await request(app).get('/api/attendance/history');
+
+    expect(response.status).toBe(401);
+    expect(response.body.error.code).toBe('AUTHENTICATION_REQUIRED');
+  });
+
   it.each([
     ['post', '/api/attendance/challenges'],
     ['post', '/api/attendance/verify'],
@@ -33,7 +40,6 @@ describe('attendance API routes', () => {
   it.each([
     ['patch', '/api/attendance/123/review'],
     ['post', '/api/attendance/manual-exception'],
-    ['get', '/api/attendance/history'],
   ] as const)('%s %s returns an explicit 501 response', async (method, path) => {
     const response =
       method === 'post'

@@ -28,7 +28,7 @@ The app finds its API address automatically from a running ngrok tunnel; see
 
 ## Run on iOS
 
-On macOS, install the iOS native dependencies using the repository's Xcode/CocoaPods workflow, then run `npm start` and `npm run ios`.
+On macOS, run `cd ios && pod install`, then `npm start` and `npm run ios`. The deployment target is iOS 15.5, which ML Kit barcode scanning requires.
 
 ## Student onboarding and session
 
@@ -97,11 +97,56 @@ clients, not a substitute for API authentication or network security.
 
 ## Dashboard
 
-The dashboard uses Material Icons in its bottom navigation and scanner preview.
-Its pages can be changed by tapping a tab or swiping horizontally; vertical
-scrolling remains available within each page. The icon font is a native asset,
-so rebuild the Android app to include it. For iOS, the font is registered in
-`ios/PowerCodeAttendance/Info.plist`; run CocoaPods and rebuild on macOS.
+The dashboard has three pages, changed by tapping a tab or swiping
+horizontally: Scan QR, Sync Queue, and History. It uses Material Icons, a
+native font asset, so rebuild the app after installing. For iOS, the font is
+registered in `ios/PowerCodeAttendance/Info.plist`.
+
+## Online check-in
+
+1. The student taps **Scan attendance code**. The app asks for camera access
+   and then precise location, before the camera opens, so that no permission
+   dialog interrupts the check-in. Refusing location still allows a check-in,
+   which the server then records for review.
+2. The camera scans the QR code with
+   [`react-native-vision-camera-barcode-scanner`](https://github.com/margelo/react-native-vision-camera)
+   (ML Kit on Android, Vision on iOS). The VisionCamera 5 core cannot scan QR
+   codes on Android, which is why this plugin is used. The QR value must be the
+   compact token from `POST /api/sessions/{id}/qr-token` (`qr_token.token`).
+3. `src/services/qr-token.ts` rejects anything that is not an attendance token
+   without calling the server. It does not check expiry: the server does that
+   with its own clock.
+4. `src/services/check-in.ts` requests the challenge (aborted after 3 seconds),
+   asks for the biometric signature over the nonce, and sends the verification
+   with one GPS fix and the connected Wi-Fi SSID/BSSID
+   (`src/services/presence-capture.ts`). Presence is captured in parallel with
+   the challenge.
+5. The app shows the server's verdict: present, recorded for review with the
+   reason, or rejected. Nothing is shown as recorded unless the server
+   returned the record.
+
+Only one check-in runs at a time, and a code whose verification was already
+sent is not submitted again. If the verification reply is lost, the app retries
+once and then looks for the record in History before reporting anything.
+
+Offline check-in is not available yet (Wave 4). If the challenge times out, the
+student is told that nothing was recorded.
+
+Limitations:
+
+- iOS returns the Wi-Fi SSID/BSSID only with the Access Wi-Fi Information
+  entitlement, which is not configured yet, so iOS check-ins send no network
+  identifiers and go to review unless the server matches the source IP.
+- Android returns the SSID/BSSID only with precise location permission.
+- Development builds log the challenge, biometric, and verification times to
+  the Metro console for the Wave 7 performance measurement.
+
+## History
+
+The History page loads the student's own records from
+`GET /api/attendance/history`, 20 at a time, newest first, and reloads after a
+successful check-in. It shows each record's course, time, verdict, and whether
+location and network were confirmed.
 
 ## Validate the mobile app
 
@@ -111,9 +156,10 @@ npm test -- --runInBand
 npm run lint
 ```
 
-The project already has `zustand` and `react-native-keychain` installed. Zustand
-owns cross-screen authentication/session state; short-lived form and demo-tab
-state stays within its screen.
+Zustand owns cross-screen authentication/session state; short-lived form,
+scanner, and history state stays within its screen. Jest loads shared mocks for
+the camera, scanner, location, and NetInfo modules from
+`src/config/jest-native-mocks.js`.
 
 ## Biometric availability
 
@@ -125,7 +171,7 @@ Android reports whether a strong biometric is supported, enrolled, or temporaril
 
 `registerDevice()` in `src/native/biometricAttendance.ts` asks the native module to create or reuse the device's non-exportable ECDSA P-256 key and sign the enrollment transcript after a biometric-only prompt. Android stores the key in Android Keystore, requires `BIOMETRIC_STRONG` per use, and invalidates it when biometrics change. iOS stores it in the Secure Enclave with `WhenUnlockedThisDeviceOnly` and `.biometryCurrentSet` access control. The public key is returned as base64 SubjectPublicKeyInfo DER; private-key and biometric data are never returned or logged.
 
-`signBiometricLogin()` and `signAttendance()` sign with the same key after a fresh biometric-only prompt. Cancellation, lockout, unsupported biometrics, and an invalidated key fail closed.
+`signBiometricLogin()`, `signAttendance()`, and `signAttendanceNonce()` sign with the same key after a fresh biometric-only prompt. `signAttendanceNonce()` signs the decoded 32 nonce bytes, as online check-in requires. Cancellation, lockout, unsupported biometrics, and an invalidated key fail closed.
 
 Enrollment does not use Android Key Attestation or Apple App Attest. The server verifies the account, challenge freshness, and possession of the registered key. It cannot independently prove hardware backing or biometric enforcement. See [P3-01 implementation and test notes](./docs/biometric-device-key-generation.md).
 

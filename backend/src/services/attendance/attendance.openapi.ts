@@ -439,15 +439,15 @@ export const attendanceOpenApiPaths = {
         'Get the authenticated student’s attendance history',
         'STUDENT',
       ),
+      'x-implementation-status': 'implemented',
       'x-contract-status': 'approved',
       description:
-        'Returns only records belonging to the authenticated student. Raw GPS/Wi-Fi identifiers and audit metadata are not included.',
+        'Returns only records belonging to the authenticated student, newest first, joined with the course name and code. Raw GPS fixes, Wi-Fi identifiers, device ids, and audit metadata are not included. Invalid pagination returns 400 INVALID_PAGINATION.',
       parameters: pageParameters,
       responses: {
         '200': jsonResponse('The caller’s attendance history.', 'AttendanceHistoryPage'),
         '400': errorResponse('Pagination parameters are invalid.'),
         '401': errorResponse('A student bearer token is required.'),
-        '501': errorResponse('Attendance history is not implemented.'),
       },
     },
   },

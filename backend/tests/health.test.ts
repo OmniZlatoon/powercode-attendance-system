@@ -63,7 +63,7 @@ describe('health endpoint', () => {
       '/sessions': { post: { 'x-implementation-status': 'implemented' } },
       '/attendance/challenges': { post: { 'x-implementation-status': 'implemented' } },
       '/attendance/verify': { post: { 'x-implementation-status': 'partial' } },
-      '/attendance/history': { get: { 'x-implementation-status': 'planned' } },
+      '/attendance/history': { get: { 'x-implementation-status': 'implemented' } },
       '/audit': { get: { 'x-implementation-status': 'planned' } },
     });
     expect(response.body.paths['/departments'].post).toMatchObject({

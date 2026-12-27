@@ -4,6 +4,13 @@
 
 ### Added
 
+- Implemented student online check-in in the mobile app: QR scanning,
+  scan-time GPS and Wi-Fi evidence, a 3-second challenge timeout, a biometric
+  signature over the nonce, and the server's verdict. The dashboard no longer
+  shows demo attendance data.
+- Implemented `GET /api/attendance/history`, which returns only the signed-in
+  student's records with course name and code, newest first, without device or
+  presence telemetry.
 - Implemented online attendance check-in on the backend:
   `POST /api/attendance/challenges` verifies the projected EdDSA QR token with
   server time and issues a single-use 32-byte nonce, and the `ONLINE_REALTIME`

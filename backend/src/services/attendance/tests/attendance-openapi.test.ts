@@ -30,7 +30,7 @@ describe('attendance OpenAPI contract', () => {
     expect(paths['/attendance/verify'].post['x-implementation-status']).toBe('partial');
     expect(paths['/attendance/{id}/review'].patch['x-implementation-status']).toBe('planned');
     expect(paths['/attendance/manual-exception'].post['x-implementation-status']).toBe('planned');
-    expect(paths['/attendance/history'].get['x-implementation-status']).toBe('planned');
+    expect(paths['/attendance/history'].get['x-implementation-status']).toBe('implemented');
   });
 
   it('defines role requirements for attendance operations', async () => {
