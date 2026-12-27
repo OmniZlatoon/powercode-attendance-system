@@ -1,4 +1,7 @@
-import { academicOpenApiPaths } from '../services/academic/academic.openapi';
+import {
+  academicOpenApiPaths,
+  academicOpenApiSchemas,
+} from '../services/academic/academic.openapi';
 import {
   attendanceOpenApiPaths,
   attendanceOpenApiSchemas,
@@ -72,6 +75,7 @@ export const openApiDocument = {
       },
     },
     schemas: {
+      ...academicOpenApiSchemas,
       ...attendanceOpenApiSchemas,
       ...auditOpenApiSchemas,
       ...identityOpenApiSchemas,

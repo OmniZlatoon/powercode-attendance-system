@@ -4,6 +4,16 @@
 
 ### Added
 
+- Added SUPER_ADMIN course management: `GET`, `PATCH` and `DELETE
+  /api/courses/{course_id}` and `GET /api/courses/{course_id}/lecturers`.
+  Changes are audited. A course that has attendance sessions cannot be
+  deleted.
+- Implemented `GET /api/staff` with an optional `role` filter, so a
+  SUPER_ADMIN can find a lecturer's `staff_id` to assign to a course.
+- Assigning a lecturer who is already assigned now returns `200` instead of
+  `404`.
+- Documented request and response fields for every course and assignment
+  operation in Swagger UI.
 - Implemented student online check-in in the mobile app: QR scanning,
   scan-time GPS and Wi-Fi evidence, a 3-second challenge timeout, a biometric
   signature over the nonce, and the server's verdict. The dashboard no longer

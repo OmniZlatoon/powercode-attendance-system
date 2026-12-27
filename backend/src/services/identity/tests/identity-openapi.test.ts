@@ -77,7 +77,11 @@ describe('identity OpenAPI contract', () => {
         'application/json'
       ].schema,
     ).toEqual({ $ref: '#/components/schemas/StaffRoleUpdateRequest' });
-    expect(response.body.paths['/staff'].get.responses).toHaveProperty('501');
+    expect(response.body.paths['/staff'].get['x-implementation-status']).toBe('implemented');
+    expect(response.body.paths['/staff'].get.responses).not.toHaveProperty('501');
+    expect(
+      response.body.paths['/staff'].get.parameters.map((p: { name: string }) => p.name),
+    ).toEqual(['limit', 'offset', 'role']);
     expect(response.body.components.schemas.StaffSummary.properties).not.toHaveProperty(
       'password',
     );

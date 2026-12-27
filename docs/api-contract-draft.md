@@ -164,9 +164,26 @@ Request: `{ "matricule_number": "...", "session_id": "<decimal id>", "reason": "
 
 Query: `limit`, `offset`. The server derives the student from the bearer token; clients cannot request another student's history. Response: `{ "items": [ attendance record joined with course_name and course_code ], "pagination": { "limit", "offset", "has_more" } }`. Records are ordered newest first (`recorded_at DESC, id DESC`); `limit` is 1–100 (default 50) and `offset` is 0 or more (default 0). Do not include raw presence telemetry, device IDs, or audit metadata. Errors: `400 INVALID_PAGINATION`, `401` unauthenticated, `403 STUDENT_ACCESS_REQUIRED` for staff tokens. **Implemented (Wave 3).**
 
+### Course management and lecturer assignment — SUPER_ADMIN (reads: ADMIN too)
+
+A course is ready for attendance once it exists and an active lecturer is assigned to it. The assigned lecturer then opens sessions with `POST /api/sessions`. **Implemented.**
+
+| Operation | Access | Request | `2xx` response | Errors |
+|---|---|---|---|---|
+| `GET /api/courses` | Staff or student | — | `200 { "data": [Course] }` | `401` |
+| `POST /api/courses` | SUPER_ADMIN | `{ "course_name": 1–200 chars, "course_code": 1–20 chars }` | `201 { "course": Course }` | `400 INVALID_REQUEST`, `409 COURSE_CODE_ALREADY_EXISTS` |
+| `GET /api/courses/{course_id}` | ADMIN, SUPER_ADMIN | — | `200 { "course": Course + "lecturers": [CourseLecturer] }` | `400 INVALID_COURSE_ID`, `404 COURSE_NOT_FOUND` |
+| `PATCH /api/courses/{course_id}` | SUPER_ADMIN | At least one of `course_name`, `course_code` | `200 { "course": Course }` | `400`, `404 COURSE_NOT_FOUND`, `409 COURSE_CODE_ALREADY_EXISTS` |
+| `DELETE /api/courses/{course_id}` | SUPER_ADMIN | — | `200 { "course": Course, "removed_assignments": n }` | `400`, `404 COURSE_NOT_FOUND`, `409 COURSE_HAS_SESSIONS` |
+| `GET /api/courses/{course_id}/lecturers` | ADMIN, SUPER_ADMIN | — | `200 { "course_id", "lecturers": [CourseLecturer] }` | `400`, `404 COURSE_NOT_FOUND` |
+| `POST /api/courses/{course_id}/lecturers/{staff_id}` | SUPER_ADMIN | — | `201` created or `200` already assigned: `{ "assignment": { "staff_id", "course_id" } }` | `400`, `404 LECTURER_OR_COURSE_NOT_FOUND` (also for an inactive or non-lecturer account) |
+| `DELETE /api/courses/{course_id}/lecturers/{staff_id}` | SUPER_ADMIN | — | `200 { "assignment": { "staff_id", "course_id" } }` | `400`, `404 ASSIGNMENT_NOT_FOUND` |
+
+`Course` is `{ "course_id", "course_name", "course_code" }`. `CourseLecturer` is `{ "staff_id", "staff_name", "email", "is_active", "assigned_at" }`. IDs are positive decimal strings. Names are trimmed. Codes are trimmed, upper-cased and unique regardless of case. Every create, update, delete, assignment and removal is written to the audit log. Deleting a course also removes its lecturer assignments. A course that has ever had an attendance session cannot be deleted, so its attendance records stay attributable.
+
 ### `GET /api/staff` — SUPER_ADMIN
 
-Query: `limit`, `offset`. Response: `{ "items": [ { "staff_id", "staff_name", "email", "role", "is_active", "created_at" } ], "pagination": { "limit", "offset", "has_more" } }`. Never return password hashes or authentication material. Errors: `400` invalid pagination, `401` unauthenticated, `403` insufficient role, `501` not implemented.
+Query: `limit`, `offset`, optional `role` (`LECTURER`, `ADMIN` or `SUPER_ADMIN`). Results are ordered by name. **Implemented.** Response: `{ "items": [ { "staff_id", "staff_name", "email", "role", "is_active", "created_at" } ], "pagination": { "limit", "offset", "has_more" } }`. Never return password hashes or authentication material. Errors: `400 INVALID_PAGINATION` or `INVALID_STAFF_ROLE`, `401` unauthenticated, `403` insufficient role.
 
 ### `PATCH /api/staff/{staff_id}/role` — SUPER_ADMIN
 

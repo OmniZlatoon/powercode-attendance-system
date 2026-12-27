@@ -15,6 +15,7 @@ import {
   findStudentByEmail,
   findStaffByEmail,
   findStudentProfile,
+  listStaffAccounts,
   listStudentAccounts,
   recordLoginAudit,
   type StudentProfile,
@@ -824,6 +825,52 @@ export async function createStaff(
   }
 
   response.status(201).json({ staff: created });
+}
+
+/** Lists staff accounts for SUPER_ADMIN, optionally filtered by role. */
+export async function listStaff(
+  request: Request,
+  response: Response,
+): Promise<void> {
+  const principal = getStaffPrincipal(response.locals.staffPrincipal);
+  if (!principal) {
+    respondError(response, 401, 'AUTHENTICATION_REQUIRED', 'A valid staff token is required.');
+    return;
+  }
+  if (principal.role !== 'SUPER_ADMIN') {
+    respondError(response, 403, 'INSUFFICIENT_ROLE', 'SUPER_ADMIN access is required.');
+    return;
+  }
+
+  const limit = parsePaginationValue(request.query.limit, 50, 1, 100);
+  const offset = parsePaginationValue(request.query.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+  if (limit === null || offset === null) {
+    respondError(response, 400, 'INVALID_PAGINATION', 'Pagination parameters are invalid.');
+    return;
+  }
+  const roleQuery = request.query.role;
+  if (
+    roleQuery !== undefined &&
+    (typeof roleQuery !== 'string' || !isStaffRole(roleQuery))
+  ) {
+    respondError(
+      response,
+      400,
+      'INVALID_STAFF_ROLE',
+      'role must be LECTURER, ADMIN, or SUPER_ADMIN.',
+    );
+    return;
+  }
+
+  const page = await listStaffAccounts(
+    limit,
+    offset,
+    roleQuery === undefined ? null : (roleQuery as StaffRole),
+  );
+  response
+    .set('Cache-Control', 'no-store')
+    .status(200)
+    .json({ items: page.items, pagination: { limit, offset, has_more: page.has_more } });
 }
 
 export function handleIdentityRequest(
