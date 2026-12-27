@@ -152,7 +152,8 @@ Resolve these in Wave 0; they are not permission to guess:
 
 - Replace sample scanner preview with permission-aware VisionCamera QR scanning and strict token parsing.
 - Capture supported scan-time location and network evidence with clear permission-denied/unavailable handling; transmit only fields allowed by the approved privacy policy.
-- Implement the native biometric signing operation and wire QR → online challenge (3,000 ms abort) → biometric signature → verification → authoritative result.
+- [x] Add native raw-byte nonce signing (`signAttendanceNonce`) on Android and iOS. Android unit tests pass; iOS compile and device checks remain.
+- Wire QR → online challenge (3,000 ms abort) → biometric signature → verification → authoritative result.
 - Replace sample history with authenticated server-backed attendance data. Represent pending, accepted, review, rejected, and recoverable error states without inventing records.
 - Prevent duplicate submissions from repeated scans, navigation, retries, or lost responses; handle token expiration and interrupted biometric prompts.
 

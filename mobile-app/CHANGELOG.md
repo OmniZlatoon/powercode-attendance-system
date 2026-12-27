@@ -5,6 +5,18 @@ that affect development, builds, or app behavior.
 
 ## Unreleased
 
+### Online attendance signing
+
+- Add native `signAttendanceNonce` on Android and iOS, exposed as
+  `signAttendanceNonce()` in `src/native/biometricAttendance.ts`. It decodes
+  the server's base64url nonce on the device and signs its exact 32 bytes
+  after a biometric-only prompt, as the attendance API requires. The existing
+  text-signing methods are unchanged.
+- Android decodes the nonce with a strict, canonical base64url decoder that
+  works on API 24-25; Kotlin unit tests cover valid, padded, wrong-length,
+  and non-canonical input. The iOS change has not been compiled or run on a
+  Mac yet.
+
 ### Student dashboard navigation
 
 - Replace character-based dashboard and scanner symbols with Material Icons.

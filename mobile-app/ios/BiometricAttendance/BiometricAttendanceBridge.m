@@ -15,6 +15,11 @@ RCT_EXTERN_METHOD(signAttendance:(NSString *)message
                   resolve:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(signAttendanceNonce:(NSString *)nonce
+                  studentId:(NSString *)studentId
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
 RCT_EXTERN_METHOD(signBiometricLogin:(NSString *)message
                   studentId:(NSString *)studentId
                   resolve:(RCTPromiseResolveBlock)resolve

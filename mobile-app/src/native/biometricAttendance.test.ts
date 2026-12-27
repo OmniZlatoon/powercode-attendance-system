@@ -6,6 +6,7 @@ jest.mock('react-native', () => ({
       activateDeviceKey: jest.fn(),
       activateRegisteredDeviceKey: jest.fn(),
       signAttendance: jest.fn(),
+      signAttendanceNonce: jest.fn(),
       signBiometricLogin: jest.fn(),
     },
   },
@@ -21,6 +22,7 @@ import {
   checkBiometricAvailability,
   registerDevice,
   signAttendance,
+  signAttendanceNonce,
   signBiometricLogin,
 } from './biometricAttendance';
 
@@ -39,6 +41,9 @@ const nativeActivateRegisteredDeviceKey = jest.mocked(
 const nativeSignAttendance = jest.mocked(
   NativeModules.BiometricAttendance.signAttendance,
 );
+const nativeSignAttendanceNonce = jest.mocked(
+  NativeModules.BiometricAttendance.signAttendanceNonce,
+);
 const nativeSignBiometricLogin = jest.mocked(
   NativeModules.BiometricAttendance.signBiometricLogin,
 );
@@ -49,6 +54,7 @@ beforeEach(() => {
   nativeActivateDeviceKey.mockReset();
   nativeActivateRegisteredDeviceKey.mockReset();
   nativeSignAttendance.mockReset();
+  nativeSignAttendanceNonce.mockReset();
   nativeSignBiometricLogin.mockReset();
 });
 
@@ -273,4 +279,45 @@ test('explains when no local registered key can sign a biometric login', async (
     message:
       'The registered biometric key could not be matched on this phone. Sign in with your password once to restore the device key, or contact support.',
   });
+});
+
+const sampleNonce = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
+
+test('passes the base64url nonce to native code for raw-byte signing', async () => {
+  nativeSignAttendanceNonce.mockResolvedValue({ signature: 'A'.repeat(96) });
+
+  await expect(signAttendanceNonce(sampleNonce, 'LMUI-26-0001')).resolves.toEqual({
+    signature: 'A'.repeat(96),
+  });
+  expect(nativeSignAttendanceNonce).toHaveBeenCalledWith(sampleNonce, 'LMUI-26-0001');
+  expect(nativeSignAttendance).not.toHaveBeenCalled();
+});
+
+test('rejects a malformed nonce before showing a biometric prompt', async () => {
+  for (const nonce of ['', 'too-short', `${sampleNonce}=`, sampleNonce.replace('A', '+')]) {
+    await expect(signAttendanceNonce(nonce, 'LMUI-26-0001')).rejects.toMatchObject({
+      code: 'INVALID_SIGNING_PAYLOAD',
+    });
+  }
+  expect(nativeSignAttendanceNonce).not.toHaveBeenCalled();
+});
+
+test('maps native cancellation and invalidated keys to typed errors', async () => {
+  nativeSignAttendanceNonce.mockRejectedValueOnce({ code: 'BIOMETRIC_AUTHENTICATION_CANCELLED' });
+  await expect(signAttendanceNonce(sampleNonce, 'LMUI-26-0001')).rejects.toMatchObject({
+    code: 'BIOMETRIC_AUTHENTICATION_CANCELLED',
+  });
+
+  nativeSignAttendanceNonce.mockRejectedValueOnce({ code: 'KEY_INVALIDATED' });
+  await expect(signAttendanceNonce(sampleNonce, 'LMUI-26-0001')).rejects.toMatchObject({
+    code: 'KEY_INVALIDATED',
+  });
+});
+
+test('rejects an invalid signature returned by native nonce signing', async () => {
+  nativeSignAttendanceNonce.mockResolvedValue({ signature: 'not-a-signature' });
+
+  await expect(signAttendanceNonce(sampleNonce, 'LMUI-26-0001')).rejects.toThrow(
+    'invalid signature',
+  );
 });
