@@ -14,6 +14,10 @@ export interface StudentAttendanceHistoryItem {
   recorded_at: string;
   course_name: string;
   course_code: string;
+  /** The session's lecture hall; null for sessions opened before halls. */
+  hall_name: string | null;
+  /** The approved campus network that verified the scan, if one did. */
+  wifi_network: string | null;
 }
 
 interface HistoryRow extends Omit<StudentAttendanceHistoryItem, 'scanned_at' | 'recorded_at'> {
@@ -29,7 +33,9 @@ function iso(value: Date | string | null): string | null {
 /**
  * Lists only the given student's attendance records, newest first (FR-21).
  * Raw GPS fixes, Wi-Fi identifiers, device ids, and audit metadata are never
- * selected, so they cannot leak into the response.
+ * selected, so they cannot leak into the response. The hall name and the
+ * approved network name describe where the scan was made without
+ * coordinates.
  */
 export async function listStudentAttendanceHistory(
   matriculeNumber: string,
@@ -48,12 +54,16 @@ export async function listStudentAttendanceHistory(
             record.scanned_at,
             record.recorded_at,
             course.course_name,
-            course.course_code
+            course.course_code,
+            hall.hall_name,
+            record.verified_wifi_ssid AS wifi_network
        FROM attendance.attendance_records AS record
        JOIN sessions.attendance_sessions AS session
          ON session.id = record.session_id
        JOIN academic.courses AS course
          ON course.course_id = session.course_id
+       LEFT JOIN campus.lecture_halls AS hall
+         ON hall.id = session.hall_id
       WHERE record.matricule_number = $1
       ORDER BY record.recorded_at DESC, record.id DESC
       LIMIT $2 OFFSET $3`,
@@ -72,6 +82,8 @@ export async function listStudentAttendanceHistory(
       recorded_at: iso(row.recorded_at) as string,
       course_name: row.course_name,
       course_code: row.course_code,
+      hall_name: row.hall_name ?? null,
+      wifi_network: row.wifi_network ?? null,
     })),
     has_more: result.rows.length > limit,
   };

@@ -462,9 +462,10 @@ export async function verifyOnlineAttendance(
     }>(
       `INSERT INTO attendance.attendance_records
          (matricule_number, session_id, device_id, challenge_id, sync_mode,
-          signature_verified, gps_verified, wifi_verified, status, scanned_at)
+          signature_verified, gps_verified, wifi_verified, status, scanned_at,
+          verified_wifi_ssid)
        SELECT $1, $2::bigint, $3::bigint, challenge.id, 'ONLINE_REALTIME',
-              TRUE, $5, $6, $7, challenge.issued_at
+              TRUE, $5, $6, $7, challenge.issued_at, $8
          FROM attendance.authentication_challenges AS challenge
         WHERE challenge.id = $4::bigint
        ON CONFLICT ON CONSTRAINT one_record_per_student_session DO NOTHING
@@ -478,6 +479,9 @@ export async function verifyOnlineAttendance(
         decision.gps_verified,
         decision.wifi_verified,
         decision.status,
+        // Only the approved network's name, and only when it verified the
+        // scan: it equals a configured SSID, never an unverified report.
+        decision.wifi_verified === true && input.wifi ? input.wifi.ssid : null,
       ],
     );
     const record = inserted.rows[0];

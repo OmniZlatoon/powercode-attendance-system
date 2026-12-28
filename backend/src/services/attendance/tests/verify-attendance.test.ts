@@ -143,6 +143,23 @@ describe('POST /api/attendance/verify (online)', () => {
     expect(response.headers['server-timing']).toMatch(/^app;dur=\d+(\.\d)?$/);
   });
 
+  it('keeps the approved network name only when Wi-Fi verified the scan', async () => {
+    const verified = setup();
+    await verify(body(verified.key.sign(verified.nonce)));
+    const insert = verified.tx.statements.find(({ sql }) =>
+      sql.includes('INSERT INTO attendance.attendance_records'),
+    );
+    expect(insert?.sql).toContain('verified_wifi_ssid');
+    expect(insert?.params?.[7]).toBe(campusWifi.ssid);
+
+    const offCampus = setup({ sourceAllowed: false });
+    await verify(body(offCampus.key.sign(offCampus.nonce)));
+    const unverified = offCampus.tx.statements.find(({ sql }) =>
+      sql.includes('INSERT INTO attendance.attendance_records'),
+    );
+    expect(unverified?.params?.[7]).toBeNull();
+  });
+
   it('does not return or log raw GPS or Wi-Fi identifiers', async () => {
     const { tx, nonce, key } = setup();
 
