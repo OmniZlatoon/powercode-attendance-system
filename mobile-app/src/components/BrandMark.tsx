@@ -1,68 +1,20 @@
-import { StyleSheet, View } from 'react-native';
-import AppText from './AppText';
-import { GOOGLE_ACCENTS } from '../design/themes';
-import { useTheme } from '../design/theme-store';
+import { Image } from 'react-native';
 
-/** The app's "P" logo, with a thin strip of Google's four colours. */
+// Generated from the logo's vector geometry by scripts/generate-brand-assets.py
+// (@2x and @3x variants are picked by screen density).
+const LOGO = require('../assets/brand/logo.png');
+
+/** The PowerCode "P" logo, drawn in a `size` x `size` box. */
 export default function BrandMark({ size = 36 }: { size?: number }) {
-  const { colors } = useTheme();
   return (
-    <View
+    <Image
+      accessibilityIgnoresInvertColors
       accessibilityLabel="PowerCode"
       accessibilityRole="image"
-      style={[
-        styles.mark,
-        {
-          width: size,
-          height: size,
-          borderRadius: size * 0.3,
-          backgroundColor: colors.primary,
-        },
-      ]}
+      resizeMode="contain"
+      source={LOGO}
+      style={{ width: size, height: size }}
       testID="brand-mark"
-    >
-      <AppText
-        style={[
-          styles.letter,
-          {
-            color: colors.onPrimary,
-            fontSize: size * 0.5,
-            lineHeight: size * 0.62,
-          },
-        ]}
-      >
-        P
-      </AppText>
-      <View style={[styles.strip, { height: Math.max(3, size * 0.09) }]}>
-        {GOOGLE_ACCENTS.map(accent => (
-          <View
-            key={accent}
-            style={[styles.segment, { backgroundColor: accent }]}
-          />
-        ))}
-      </View>
-    </View>
+    />
   );
 }
-
-const styles = StyleSheet.create({
-  mark: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  letter: {
-    fontWeight: '800',
-    marginBottom: 2,
-  },
-  strip: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    flexDirection: 'row',
-  },
-  segment: {
-    flex: 1,
-  },
-});

@@ -380,6 +380,25 @@ describe('dashboard', () => {
     expect(countHost(renderer, 'dashboard-tab')).toBe(1);
   });
 
+  it('explains the streak on a page that the X closes', async () => {
+    // 28-30 Nov, all present: one complete 3-day block.
+    getHistory.mockResolvedValue(historyPage(manyRecords(3)));
+    const renderer = await renderDashboard();
+    expect(countHost(renderer, 'stat-streak-info')).toBe(1);
+    expect(countHost(renderer, 'streak-info')).toBe(0);
+
+    await press(renderer, 'stat-streak');
+    expect(countHost(renderer, 'streak-info')).toBe(1);
+    expect(hostText(renderer, 'streak-info-value')).toBe('1');
+    expect(visibleText(renderer)).toContain('All present adds 1');
+    expect(hostText(renderer, 'streak-info-block-state')).toMatch(
+      /^No check-ins yet/,
+    );
+
+    await press(renderer, 'streak-info-close');
+    expect(countHost(renderer, 'streak-info')).toBe(0);
+  });
+
   it('opens History from "See all"', async () => {
     getHistory.mockResolvedValue(historyPage(manyRecords(2)));
     const renderer = await renderDashboard();

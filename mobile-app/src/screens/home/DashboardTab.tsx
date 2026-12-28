@@ -11,6 +11,7 @@ import PressableScale from '../../components/PressableScale';
 import Spinner from '../../components/Spinner';
 import MeterBar from '../../components/charts/MeterBar';
 import ProgressRing from '../../components/charts/ProgressRing';
+import { useNavClearance } from './BottomNav';
 import { makeStyles, useTheme } from '../../design/theme-store';
 import { radius, spacing, type } from '../../design/tokens';
 import type { AttendanceHistoryItem, StudentProfile } from '../../services/api';
@@ -34,6 +35,7 @@ export default function DashboardTab({
   onOpenRecord,
   onSeeAll,
   onOpenProfile,
+  onOpenStreakInfo,
 }: {
   student: StudentProfile | null;
   items: AttendanceHistoryItem[];
@@ -46,14 +48,19 @@ export default function DashboardTab({
   onOpenRecord: (item: AttendanceHistoryItem) => void;
   onSeeAll: () => void;
   onOpenProfile: () => void;
+  onOpenStreakInfo: () => void;
 }) {
   const { colors } = useTheme();
   const styles = useStyles();
+  const navClearance = useNavClearance();
   const now = new Date();
 
   return (
     <ScrollView
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[
+        styles.content,
+        { paddingBottom: navClearance + spacing.xxxl },
+      ]}
       refreshControl={
         <RefreshControl
           colors={[colors.primary]}
@@ -149,6 +156,7 @@ export default function DashboardTab({
           items={items}
           now={now}
           onOpenRecord={onOpenRecord}
+          onOpenStreakInfo={onOpenStreakInfo}
           onSeeAll={onSeeAll}
         />
       )}
@@ -200,11 +208,13 @@ function Analytics({
   now,
   onOpenRecord,
   onSeeAll,
+  onOpenStreakInfo,
 }: {
   items: AttendanceHistoryItem[];
   now: Date;
   onOpenRecord: (item: AttendanceHistoryItem) => void;
   onSeeAll: () => void;
+  onOpenStreakInfo: () => void;
 }) {
   const { colors } = useTheme();
   const styles = useStyles();
@@ -268,6 +278,8 @@ function Analytics({
           <StatTile
             icon="local-fire-department"
             label="Streak"
+            onPress={onOpenStreakInfo}
+            pressLabel={`Streak: ${summary.streak}. How streaks work`}
             testID="stat-streak"
             value={String(summary.streak)}
           />
@@ -355,39 +367,74 @@ function LegendRow({
   );
 }
 
+/** A figure with its label; with `onPress` it shows an info icon and opens an explanation. */
 function StatTile({
   icon,
   label,
   value,
   testID,
+  onPress,
+  pressLabel,
 }: {
   icon: MaterialIconsIconName;
   label: string;
   value: string;
   testID: string;
+  onPress?: () => void;
+  pressLabel?: string;
 }) {
   const { colors } = useTheme();
   const styles = useStyles();
-  return (
-    <View style={styles.tile} testID={testID}>
-      <MaterialIcons
-        accessible={false}
-        color={colors.primary}
-        name={icon}
-        size={20}
-      />
+  const content = (
+    <>
+      <View style={styles.tileTop}>
+        <MaterialIcons
+          accessible={false}
+          color={colors.primary}
+          name={icon}
+          size={20}
+        />
+        {onPress ? (
+          <View testID={`${testID}-info`}>
+            <MaterialIcons
+              accessible={false}
+              color={colors.textMuted}
+              name="info-outline"
+              size={18}
+            />
+          </View>
+        ) : null}
+      </View>
       <Text style={styles.tileValue}>{value}</Text>
       <Text numberOfLines={1} style={styles.tileLabel}>
         {label}
       </Text>
-    </View>
+    </>
+  );
+  if (!onPress) {
+    return (
+      <View style={styles.tile} testID={testID}>
+        {content}
+      </View>
+    );
+  }
+  return (
+    <PressableScale
+      accessibilityHint="Opens an explanation"
+      accessibilityLabel={pressLabel ?? label}
+      accessibilityRole="button"
+      onPress={onPress}
+      style={styles.tile}
+      testID={testID}
+    >
+      {content}
+    </PressableScale>
   );
 }
 
 const useStyles = makeStyles(({ colors }) => ({
   content: {
     padding: spacing.xl,
-    paddingBottom: spacing.xxxl,
   },
   greeting: {
     ...type.headline,
@@ -531,6 +578,11 @@ const useStyles = makeStyles(({ colors }) => ({
     borderRadius: radius.lg,
     backgroundColor: colors.surface,
     padding: spacing.lg,
+  },
+  tileTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
   tileValue: {
     ...type.title,

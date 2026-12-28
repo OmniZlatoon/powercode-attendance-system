@@ -12,11 +12,12 @@ import { useHistoryStore } from '../state/historyStore';
 import { useBiometricDevice } from '../state/useBiometricDevice';
 import HallSurveyScreen from './HallSurveyScreen';
 import AppHeader from './home/AppHeader';
-import BottomNav, { type HomeTab } from './home/BottomNav';
+import BottomNav, { type HomeTab, useNavClearance } from './home/BottomNav';
 import DashboardTab from './home/DashboardTab';
 import HistoryTab from './home/HistoryTab';
 import ProfileScreen from './home/ProfileScreen';
 import RecordDetailScreen from './home/RecordDetailScreen';
+import StreakInfoScreen from './home/StreakInfoScreen';
 import SyncQueueTab from './home/SyncQueueTab';
 import ScanFlow from './scan/ScanFlow';
 
@@ -38,6 +39,7 @@ export default function StudentDashboardScreen() {
   const [scanOpen, setScanOpen] = useState(false);
   const [detail, setDetail] = useState<AttendanceHistoryItem | null>(null);
   const [surveyOpen, setSurveyOpen] = useState(false);
+  const [streakInfoOpen, setStreakInfoOpen] = useState(false);
   const [signOutError, setSignOutError] = useState('');
 
   const student = useAuthStore(state => state.student);
@@ -81,6 +83,7 @@ export default function StudentDashboardScreen() {
   const closeScan = useCallback(() => setScanOpen(false), []);
   const closeProfile = useCallback(() => setProfileOpen(false), []);
   const closeDetail = useCallback(() => setDetail(null), []);
+  const closeStreakInfo = useCallback(() => setStreakInfoOpen(false), []);
   const closeSurvey = useCallback(() => setSurveyOpen(false), []);
   const openProfileFromScan = useCallback(() => {
     setScanOpen(false);
@@ -94,10 +97,12 @@ export default function StudentDashboardScreen() {
 
   // TEST ACCOUNT TOOL: only the hall-survey test account sees this.
   const surveyAllowed = canSurveyHalls(student?.matricule_number);
+  const navClearance = useNavClearance();
 
   return (
     <View style={styles.root}>
-      <SafeAreaView edges={['top', 'bottom']} style={styles.root}>
+      {/* No bottom edge: content runs under the floating navigation bar. */}
+      <SafeAreaView edges={['top']} style={styles.root}>
         <AppHeader
           initials={initials(student?.fullname)}
           onProfile={() => setProfileOpen(open => !open)}
@@ -118,6 +123,7 @@ export default function StudentDashboardScreen() {
                 items={items}
                 onOpenProfile={() => setProfileOpen(true)}
                 onOpenRecord={setDetail}
+                onOpenStreakInfo={() => setStreakInfoOpen(true)}
                 onRefresh={reloadHistory}
                 onScan={openScan}
                 onSeeAll={() => selectTab('history')}
@@ -140,7 +146,7 @@ export default function StudentDashboardScreen() {
           </FadeIn>
           <SlideOver onRequestClose={closeProfile} visible={profileOpen}>
             <ProfileScreen
-              bottomInset={0}
+              bottomInset={navClearance}
               device={device}
               onOpenHallSurvey={
                 surveyAllowed ? () => setSurveyOpen(true) : undefined
@@ -160,6 +166,9 @@ export default function StudentDashboardScreen() {
         {detail ? (
           <RecordDetailScreen item={detail} onBack={closeDetail} />
         ) : null}
+      </SlideOver>
+      <SlideOver onRequestClose={closeStreakInfo} visible={streakInfoOpen}>
+        <StreakInfoScreen items={items} onClose={closeStreakInfo} />
       </SlideOver>
       <SlideOver from="bottom" onRequestClose={closeScan} visible={scanOpen}>
         <ScanFlow
