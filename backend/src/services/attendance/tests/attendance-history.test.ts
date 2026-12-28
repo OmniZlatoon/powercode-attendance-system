@@ -33,6 +33,8 @@ function historyRow(id: number, overrides: Record<string, unknown> = {}) {
     recorded_at: new Date('2026-12-01T08:00:01.000Z'),
     course_name: 'Software Construction',
     course_code: 'SWE301',
+    hall_name: 'Example Hall A',
+    wifi_network: 'Example-Campus',
     ...overrides,
   };
 }
@@ -85,6 +87,8 @@ describe('GET /api/attendance/history', () => {
       recorded_at: '2026-12-01T08:00:01.000Z',
       course_name: 'Software Construction',
       course_code: 'SWE301',
+      hall_name: 'Example Hall A',
+      wifi_network: 'Example-Campus',
     });
     expect(response.body.items[1].wifi_verified).toBeNull();
 
@@ -102,7 +106,29 @@ describe('GET /api/attendance/history', () => {
       .set('Authorization', `Bearer ${studentToken()}`);
 
     const [sql] = queryMock.mock.calls[0] as unknown as [string];
-    expect(sql).not.toMatch(/device_id|challenge_id|nonce|room_lat|room_lng|wifi_subnet|metadata/);
+    expect(sql).not.toMatch(
+      /device_id|challenge_id|nonce|room_lat|room_lng|latitude|longitude|wifi_subnet|bssid|cidrs|metadata/,
+    );
+  });
+
+  it('describes where a scan was made by hall and approved network names only', async () => {
+    queryMock.mockResolvedValueOnce({
+      rows: [historyRow(2), historyRow(1, { hall_name: null, wifi_network: null })],
+    } as never);
+
+    const response = await request(app)
+      .get('/api/attendance/history')
+      .set('Authorization', `Bearer ${studentToken()}`);
+
+    expect(response.body.items[0]).toMatchObject({
+      hall_name: 'Example Hall A',
+      wifi_network: 'Example-Campus',
+    });
+    // Sessions opened before lecture halls, and scans Wi-Fi did not verify.
+    expect(response.body.items[1]).toMatchObject({ hall_name: null, wifi_network: null });
+    const [sql] = queryMock.mock.calls[0] as unknown as [string];
+    expect(sql).toContain('LEFT JOIN campus.lecture_halls');
+    expect(sql).toContain('record.verified_wifi_ssid AS wifi_network');
   });
 
   it('drops unexpected row fields instead of echoing them', async () => {

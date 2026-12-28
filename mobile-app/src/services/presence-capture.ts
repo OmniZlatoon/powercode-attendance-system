@@ -1,4 +1,4 @@
-import { PermissionsAndroid, Platform } from 'react-native';
+import { Linking, PermissionsAndroid, Platform } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import Geolocation, {
   type GeoError,
@@ -28,7 +28,14 @@ export type PresenceEvidence = {
   wifiStatus: PresenceSignalStatus;
 };
 
-export type LocationPermission = 'granted' | 'denied' | 'unavailable';
+/** `services_off`: iOS reports Location Services switched off for the device. */
+export type LocationPermission =
+  | 'granted'
+  | 'denied'
+  | 'unavailable'
+  | 'services_off';
+
+export type LocationServices = 'on' | 'off' | 'unknown';
 
 export const GPS_FIX_TIMEOUT_MS = 5_000;
 /** A fused fix this recent still describes where the phone is now. */
@@ -39,7 +46,7 @@ const PLACEHOLDER_BSSIDS = new Set(['02:00:00:00:00:00', '00:00:00:00:00:00']);
 
 let netInfoConfigured = false;
 
-function configureNetInfo(): void {
+export function configureNetInfo(): void {
   if (netInfoConfigured) return;
   // iOS only returns the SSID when asked to (and when the app holds the
   // Access Wi-Fi Information entitlement); Android ignores this flag.
@@ -73,6 +80,8 @@ export async function requestLocationPermission(): Promise<LocationPermission> {
       const result = await Geolocation.requestAuthorization('whenInUse');
       return result === 'granted'
         ? 'granted'
+        : result === 'disabled'
+        ? 'services_off'
         : result === 'denied' || result === 'restricted'
         ? 'denied'
         : 'unavailable';
@@ -109,6 +118,65 @@ function getPosition(): Promise<GeoPosition> {
       forceRequestLocation: false,
     });
   });
+}
+
+const LOCATION_SETTINGS_PROBE_TIMEOUT_MS = 1_500;
+
+/**
+ * Makes sure device location is switched on before the camera opens, so the
+ * scan-time GPS fix can be read. On Android a location request that does not
+ * accept a cached fix runs the system settings check, which shows the
+ * built-in "Turn on location" dialog when location is off. Call only after
+ * location permission is granted.
+ *
+ * `on` also covers a fix that times out: the timer starts only after the
+ * settings check passed. `unknown` (no Play services, internal errors) does
+ * not block scanning; the scan-time capture then decides.
+ */
+export function ensureLocationServicesOn(): Promise<LocationServices> {
+  return new Promise(resolve => {
+    try {
+      Geolocation.getCurrentPosition(
+        () => resolve('on'),
+        error => {
+          switch (error.code) {
+            case 3: // TIMEOUT
+              resolve('on');
+              return;
+            case 2: // POSITION_UNAVAILABLE: location is off
+            case 5: // SETTINGS_NOT_SATISFIED: the student declined the dialog
+              resolve('off');
+              return;
+            default:
+              resolve('unknown');
+          }
+        },
+        {
+          enableHighAccuracy: true,
+          accuracy: { android: 'high', ios: 'best' },
+          timeout: LOCATION_SETTINGS_PROBE_TIMEOUT_MS,
+          maximumAge: 0,
+          showLocationDialog: true,
+          forceRequestLocation: false,
+        },
+      );
+    } catch {
+      resolve('unknown');
+    }
+  });
+}
+
+/** Opens the device's location settings (Android) or the app's settings (iOS). */
+export async function openLocationSettings(): Promise<void> {
+  try {
+    if (Platform.OS === 'android') {
+      await Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS');
+      return;
+    }
+  } catch {
+    // Fall through to the app settings page.
+  }
+  await Linking.openSettings();
 }
 
 function isGeoError(value: unknown): value is GeoError {

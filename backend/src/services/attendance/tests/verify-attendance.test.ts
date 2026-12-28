@@ -20,6 +20,7 @@ import {
   mockTransactionClient,
   openSession,
   outsideGps,
+  testCampusNetworkRows,
 } from './attendance-fixtures';
 
 const queryMock = vi.mocked(pool.query);
@@ -32,6 +33,7 @@ interface Scenario {
   device?: unknown[];
   session?: unknown[];
   inserted?: unknown[];
+  networks?: unknown[];
   sourceAllowed?: boolean;
 }
 
@@ -52,6 +54,9 @@ function setup(scenario: Scenario = {}) {
     }
     if (sql.includes('FROM sessions.attendance_sessions')) {
       return { rows: scenario.session ?? [openSession] };
+    }
+    if (sql.includes('FROM campus.wifi_configs')) {
+      return { rows: scenario.networks ?? testCampusNetworkRows };
     }
     if (sql.includes('::inet <<= ANY')) {
       return { rows: [{ allowed: scenario.sourceAllowed ?? true }] };
@@ -136,6 +141,23 @@ describe('POST /api/attendance/verify (online)', () => {
     expect(tx.ran('COMMIT')).toBe(true);
     expect(auditReasons()).toEqual([['SUCCESS', 'PRESENT']]);
     expect(response.headers['server-timing']).toMatch(/^app;dur=\d+(\.\d)?$/);
+  });
+
+  it('keeps the approved network name only when Wi-Fi verified the scan', async () => {
+    const verified = setup();
+    await verify(body(verified.key.sign(verified.nonce)));
+    const insert = verified.tx.statements.find(({ sql }) =>
+      sql.includes('INSERT INTO attendance.attendance_records'),
+    );
+    expect(insert?.sql).toContain('verified_wifi_ssid');
+    expect(insert?.params?.[7]).toBe(campusWifi.ssid);
+
+    const offCampus = setup({ sourceAllowed: false });
+    await verify(body(offCampus.key.sign(offCampus.nonce)));
+    const unverified = offCampus.tx.statements.find(({ sql }) =>
+      sql.includes('INSERT INTO attendance.attendance_records'),
+    );
+    expect(unverified?.params?.[7]).toBeNull();
   });
 
   it('does not return or log raw GPS or Wi-Fi identifiers', async () => {
@@ -267,12 +289,35 @@ describe('POST /api/attendance/verify (online)', () => {
     });
   });
 
-  it('checks the source IP against the session Wi-Fi subnet', async () => {
+  it('checks Wi-Fi against the networks linked to the session hall', async () => {
     const { tx, nonce, key } = setup();
 
     await verify(body(key.sign(nonce)));
 
+    expect(tx.paramsOf('FROM campus.wifi_configs')).toEqual(['3']);
     expect(tx.paramsOf('::inet <<= ANY')?.[1]).toEqual(['192.0.2.0/24']);
+  });
+
+  it('uses the stored subnet and every network for a session opened before halls', async () => {
+    const { tx, nonce, key } = setup({
+      session: [{ ...openSession, hall_id: null, wifi_subnet: '198.51.100.0/24' }],
+    });
+
+    const response = await verify(body(key.sign(nonce)));
+
+    expect(response.status).toBe(201);
+    expect(tx.paramsOf('FROM campus.wifi_configs')).toEqual([]);
+    expect(tx.paramsOf('::inet <<= ANY')?.[1]).toEqual(['198.51.100.0/24']);
+  });
+
+  it('decides location by distance alone, ignoring a poor accuracy figure', async () => {
+    const { nonce, key } = setup();
+
+    const response = await verify(
+      body(key.sign(nonce), { gps: { ...insideGps, accuracyM: 90 } }),
+    );
+
+    expect(response.body.attendance).toMatchObject({ gps_verified: true, status: 'PRESENT' });
   });
 
   it('rejects a staff token', async () => {
@@ -302,15 +347,20 @@ describe('POST /api/attendance/verify (online)', () => {
     expect(connectMock).not.toHaveBeenCalled();
   });
 
-  it('fails closed when the campus baseline is not configured', async () => {
-    vi.stubEnv('CAMPUS_WIFI_BASELINE_JSON', '');
-    const { nonce, key } = setup();
+  it('sends Wi-Fi to review when the hall has no approved network', async () => {
+    const { tx, nonce, key } = setup({ networks: [] });
 
-    const response = await verify(body(key.sign(nonce)));
+    const response = await verify(
+      body(key.sign(nonce), { wifi: { connected: false, ssid: null, bssid: null } }),
+    );
 
-    expect(response.status).toBe(503);
-    expect(response.body.error.code).toBe('CAMPUS_BASELINE_NOT_CONFIGURED');
-    expect(connectMock).not.toHaveBeenCalled();
+    expect(response.status).toBe(201);
+    expect(response.body.attendance).toMatchObject({
+      status: 'REVIEW_REQUIRED',
+      gps_verified: true,
+      wifi_verified: null,
+    });
+    expect(tx.ran('::inet <<= ANY')).toBe(false);
   });
 
   it('rolls back when the database fails mid-verification', async () => {

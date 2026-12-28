@@ -5,7 +5,11 @@ import { HttpError } from '../../../middleware/http-error';
 import type { VerifiedQrToken } from '../../sessions/models/qr-signing';
 import type { OnlineVerificationInput } from '../controllers/attendance-input';
 import type { AttendanceStatus, SyncMode } from './attendance.model';
-import { getCampusCidrs, type CampusWifiBaseline } from './campus-baseline';
+import {
+  getCampusCidrs,
+  loadCampusWifiBaseline,
+  type CampusWifiBaseline,
+} from './campus-baseline';
 import { normalizeSourceIp } from './campus-network.model';
 import {
   combinePresenceSignals,
@@ -246,7 +250,10 @@ async function isSourceInNetwork(
 ): Promise<boolean> {
   const normalizedIp = normalizeSourceIp(sourceIp);
   if (!normalizedIp) return false;
+  // Sessions opened before lecture halls carry their own subnet; hall-based
+  // sessions use the address ranges of the hall's approved networks.
   const networks = sessionSubnet ? [sessionSubnet] : getCampusCidrs(baseline);
+  if (networks.length === 0) return false;
   const result = await client.query<{ allowed: boolean }>(
     'SELECT $1::inet <<= ANY($2::cidr[]) AS allowed',
     [normalizedIp, networks],
@@ -278,7 +285,6 @@ export async function verifyOnlineAttendance(
   matriculeNumber: string,
   input: OnlineVerificationInput,
   sourceIp: string | undefined,
-  baseline: CampusWifiBaseline,
 ): Promise<AttendanceResultRecord> {
   return withTransaction<AttendanceResultRecord>(async (client) => {
     const metadata = { challenge_id: input.challenge_id };
@@ -385,9 +391,11 @@ export async function verifyOnlineAttendance(
       room_lng: number;
       geofence_radius_m: number;
       wifi_subnet: string | null;
+      hall_id: string | null;
     }>(
       `SELECT status, room_lat::float8 AS room_lat, room_lng::float8 AS room_lng,
-              geofence_radius_m, wifi_subnet::text AS wifi_subnet
+              geofence_radius_m, wifi_subnet::text AS wifi_subnet,
+              hall_id::text AS hall_id
          FROM sessions.attendance_sessions
         WHERE id = $1::bigint
         FOR SHARE`,
@@ -421,6 +429,9 @@ export async function verifyOnlineAttendance(
       longitude: session.room_lng,
       radiusM: session.geofence_radius_m,
     });
+    // The hall's current network list is used, so a replaced access point is
+    // recognised immediately. Sessions without a hall use every network.
+    const baseline = await loadCampusWifiBaseline(client, session.hall_id);
     const wifi =
       input.wifi === null
         ? 'REVIEW_REQUIRED'
@@ -451,9 +462,10 @@ export async function verifyOnlineAttendance(
     }>(
       `INSERT INTO attendance.attendance_records
          (matricule_number, session_id, device_id, challenge_id, sync_mode,
-          signature_verified, gps_verified, wifi_verified, status, scanned_at)
+          signature_verified, gps_verified, wifi_verified, status, scanned_at,
+          verified_wifi_ssid)
        SELECT $1, $2::bigint, $3::bigint, challenge.id, 'ONLINE_REALTIME',
-              TRUE, $5, $6, $7, challenge.issued_at
+              TRUE, $5, $6, $7, challenge.issued_at, $8
          FROM attendance.authentication_challenges AS challenge
         WHERE challenge.id = $4::bigint
        ON CONFLICT ON CONSTRAINT one_record_per_student_session DO NOTHING
@@ -467,6 +479,9 @@ export async function verifyOnlineAttendance(
         decision.gps_verified,
         decision.wifi_verified,
         decision.status,
+        // Only the approved network's name, and only when it verified the
+        // scan: it equals a configured SSID, never an unverified report.
+        decision.wifi_verified === true && input.wifi ? input.wifi.ssid : null,
       ],
     );
     const record = inserted.rows[0];

@@ -11,6 +11,7 @@ import { openApiDocument } from './openapi/document';
 import { academicRoutes } from './services/academic/routes/academic.routes';
 import { attendanceRoutes } from './services/attendance/routes/attendance.routes';
 import { auditRoutes } from './services/audit/routes/audit.routes';
+import { campusRoutes } from './services/campus/routes/campus.routes';
 import { devicesRoutes } from './services/devices/routes/devices.routes';
 import { healthRoutes } from './services/health/routes/health.routes';
 import { identityRoutes } from './services/identity/routes/identity.routes';
@@ -80,6 +81,7 @@ export function createApp() {
   }
   app.use('/api', identityRoutes);
   app.use('/api', academicRoutes);
+  app.use('/api', campusRoutes);
   app.use('/api', devicesRoutes);
   app.use('/api', sessionsRoutes);
   app.use('/api', attendanceRoutes);

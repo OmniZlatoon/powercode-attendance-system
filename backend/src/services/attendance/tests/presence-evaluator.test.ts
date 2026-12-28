@@ -3,54 +3,71 @@ import {
   combinePresenceSignals,
   evaluateGpsPresence,
   evaluateWifiPresence,
+  haversineDistanceMeters,
   parseGpsFix,
 } from '../models/presence-evaluator';
-import { parseCampusWifiBaseline } from '../models/campus-baseline';
+import type { CampusWifiBaseline } from '../models/campus-baseline';
 
-const baseline = parseCampusWifiBaseline(
-  JSON.stringify({
-    networks: [
-      {
-        ssid: 'Test Campus',
-        bssids: ['02:11:22:33:44:55'],
-        cidrs: ['192.0.2.0/24'],
-      },
-    ],
-  }),
-);
+const baseline: CampusWifiBaseline = {
+  networks: [
+    {
+      ssid: 'Test Campus',
+      bssids: ['02:11:22:33:44:55'],
+      cidrs: ['192.0.2.0/24'],
+    },
+  ],
+};
 
-if (!baseline) throw new Error('Test baseline did not parse.');
-
-const geofence = { latitude: 0, longitude: 0, radiusM: 30 };
+// A 13 m hall at the equator; one metre of latitude is 1 / 111194.93 degrees.
+const METRE = 1 / 111_194.93;
+const geofence = { latitude: 0, longitude: 0, radiusM: 13 };
 
 describe('presence evaluator', () => {
-  it('verifies a GPS fix only when its accuracy circle is fully inside the fence', () => {
+  it('measures Haversine distance in metres', () => {
+    expect(haversineDistanceMeters(0, 0, 13 * METRE, 0)).toBeCloseTo(13, 3);
+    expect(haversineDistanceMeters(4.1534, 9.2423, 4.1534, 9.2423)).toBe(0);
+  });
+
+  it('verifies a fix within the radius by distance alone, whatever its accuracy', () => {
+    expect(evaluateGpsPresence({ latitude: 0, longitude: 0, accuracyM: 5 }, geofence)).toBe(
+      'VERIFIED',
+    );
     expect(
-      evaluateGpsPresence(
-        { latitude: 0, longitude: 0, accuracyM: 5 },
-        geofence,
-      ),
+      evaluateGpsPresence({ latitude: 12.9 * METRE, longitude: 0, accuracyM: 80 }, geofence),
+    ).toBe('VERIFIED');
+    expect(
+      evaluateGpsPresence({ latitude: 0, longitude: 10 * METRE, accuracyM: null }, geofence),
+    ).toBe('VERIFIED');
+    expect(
+      evaluateGpsPresence(parseGpsFix({ latitude: 0, longitude: 0 }), geofence),
     ).toBe('VERIFIED');
   });
 
-  it('returns review for a boundary-overlapping or missing-accuracy GPS fix', () => {
+  it('treats a fix exactly on the boundary as inside', () => {
+    const onBoundary = { latitude: 0, longitude: 0, radiusM: 13 };
+    const fix = { latitude: 12.999 * METRE, longitude: 0, accuracyM: 3 };
+    expect(evaluateGpsPresence(fix, onBoundary)).toBe('VERIFIED');
+  });
+
+  it('rejects a fix beyond the radius, even when its accuracy circle overlaps', () => {
     expect(
-      evaluateGpsPresence(
-        { latitude: 0.00027, longitude: 0, accuracyM: 2 },
-        geofence,
-      ),
+      evaluateGpsPresence({ latitude: 13.1 * METRE, longitude: 0, accuracyM: 50 }, geofence),
+    ).toBe('REJECTED');
+    expect(
+      evaluateGpsPresence({ latitude: 4.1534, longitude: 9.2423, accuracyM: 28 }, geofence),
+    ).toBe('REJECTED');
+  });
+
+  it('sends a missing fix or an invalid geofence to review', () => {
+    expect(evaluateGpsPresence(null, geofence)).toBe('REVIEW_REQUIRED');
+    expect(
+      evaluateGpsPresence({ latitude: 0, longitude: 0, accuracyM: 1 }, { ...geofence, radiusM: 9 }),
     ).toBe('REVIEW_REQUIRED');
     expect(
-      evaluateGpsPresence(
-        { latitude: 0, longitude: 0, accuracyM: null },
-        geofence,
-      ),
+      evaluateGpsPresence({ latitude: 0, longitude: 0, accuracyM: 1 }, { ...geofence, radiusM: 51 }),
     ).toBe('REVIEW_REQUIRED');
     expect(
-      evaluateGpsPresence(
-        parseGpsFix({ latitude: 0, longitude: 0 }),
-        geofence,
-      ),
+      evaluateGpsPresence({ latitude: 0, longitude: 0, accuracyM: 1 }, { ...geofence, radiusM: 12.5 }),
     ).toBe('REVIEW_REQUIRED');
   });
 
@@ -61,15 +78,6 @@ describe('presence evaluator', () => {
     expect(() => parseGpsFix({ latitude: 0, longitude: 0, accuracyM: -1 })).toThrow(
       'The GPS fix is invalid.',
     );
-  });
-
-  it('rejects a GPS fix that is clearly outside the accuracy-adjusted fence', () => {
-    expect(
-      evaluateGpsPresence(
-        { latitude: 0.001, longitude: 0, accuracyM: 5 },
-        geofence,
-      ),
-    ).toBe('REJECTED');
   });
 
   it('requires server-observed campus IP even when client Wi-Fi claims match', () => {
@@ -122,6 +130,33 @@ describe('presence evaluator', () => {
         baseline,
       }),
     ).toBe('REVIEW_REQUIRED');
+  });
+
+  it('cannot verify Wi-Fi when the hall has no approved network', () => {
+    expect(
+      evaluateWifiPresence({
+        serverIpInCampus: false,
+        connected: false,
+        baseline: { networks: [] },
+      }),
+    ).toBe('REVIEW_REQUIRED');
+  });
+
+  it('matches access points across networks that share an SSID', () => {
+    const shared: CampusWifiBaseline = {
+      networks: [
+        { ssid: 'Test Campus', bssids: ['02:11:22:33:44:55'], cidrs: ['192.0.2.0/24'] },
+        { ssid: 'Test Campus', bssids: ['02:11:22:33:44:66'], cidrs: ['198.51.100.0/24'] },
+      ],
+    };
+    expect(
+      evaluateWifiPresence({
+        serverIpInCampus: true,
+        observedSsid: 'Test Campus',
+        observedBssid: '02:11:22:33:44:66',
+        baseline: shared,
+      }),
+    ).toBe('VERIFIED');
   });
 
   it('applies the FR-20 verdict to every signal combination', () => {

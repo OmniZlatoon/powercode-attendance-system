@@ -70,6 +70,14 @@ function visibleText(renderer: ReactTestRenderer.ReactTestRenderer): string {
     .join(' ');
 }
 
+// Unmounting stops the screen's animations before Jest tears down.
+const mounted: ReactTestRenderer.ReactTestRenderer[] = [];
+afterEach(async () => {
+  await ReactTestRenderer.act(async () => {
+    for (const renderer of mounted.splice(0)) renderer.unmount();
+  });
+});
+
 beforeEach(() => {
   jest.clearAllMocks();
   ReactTestRenderer.act(() => {
@@ -103,6 +111,7 @@ it('creates an account without claiming enrollment and returns to sign in explic
     );
     await new Promise<void>(resolve => setImmediate(resolve));
   });
+  mounted.push(renderer!);
 
   await ReactTestRenderer.act(() => {
     renderer!.root
@@ -149,9 +158,7 @@ it('creates an account without claiming enrollment and returns to sign in explic
   expect(registerDeviceForCurrentPlatform).not.toHaveBeenCalled();
 
   await ReactTestRenderer.act(() => {
-    renderer!.root
-      .findByProps({ testID: 'return-to-sign-in' })
-      .props.onPress();
+    renderer!.root.findByProps({ testID: 'return-to-sign-in' }).props.onPress();
   });
 
   const identifier = renderer!.root.findByProps({
@@ -160,7 +167,9 @@ it('creates an account without claiming enrollment and returns to sign in explic
   expect(identifier.findByType(TextInput).props.value as string).toBe(
     profile.matricule_number,
   );
-  expect(visibleText(renderer!)).toContain('Device enrollment was not completed');
+  expect(visibleText(renderer!)).toContain(
+    'Device enrollment was not completed',
+  );
   expect(useAuthStore.getState().matriculePrefill).toBe(
     profile.matricule_number,
   );
@@ -179,6 +188,7 @@ it('offers biometric sign-in and requires a matricule for the local device key',
     );
     await new Promise<void>(resolve => setImmediate(resolve));
   });
+  mounted.push(renderer!);
 
   expect(visibleText(renderer!)).toContain('Sign in with biometrics');
   await ReactTestRenderer.act(() => {

@@ -250,10 +250,20 @@ export const attendanceOpenApiSchemas = {
       { $ref: '#/components/schemas/AttendanceRecord' },
       {
         type: 'object',
-        required: ['course_name', 'course_code'],
+        required: ['course_name', 'course_code', 'hall_name', 'wifi_network'],
         properties: {
           course_name: { type: 'string' },
           course_code: { type: 'string' },
+          hall_name: {
+            type: 'string',
+            nullable: true,
+            description: 'Lecture hall of the session; null for sessions opened before lecture halls.',
+          },
+          wifi_network: {
+            type: 'string',
+            nullable: true,
+            description: 'Name of the approved campus network that verified the scan; null when Wi-Fi was not verified.',
+          },
         },
       },
     ],

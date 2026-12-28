@@ -18,8 +18,9 @@ export async function loginStudentBiometrically(
     throw new Error('Enter your matricule number to use biometric sign-in.');
   }
 
-  const challenge =
-    await createStudentBiometricLoginChallenge(normalizedMatricule);
+  const challenge = await createStudentBiometricLoginChallenge(
+    normalizedMatricule,
+  );
   const transcript = [
     'powercode-attendance:student-biometric-login:v1',
     challenge.challenge_id.toLowerCase(),

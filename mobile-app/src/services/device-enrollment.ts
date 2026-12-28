@@ -5,7 +5,10 @@ import {
   type DevicePlatform,
   type BiometricDeviceRegistrationInput,
 } from './api';
-import { activateDeviceKey, registerDevice } from '../native/biometricAttendance';
+import {
+  activateDeviceKey,
+  registerDevice,
+} from '../native/biometricAttendance';
 import { Platform } from 'react-native';
 
 type PendingEnrollment = {
@@ -24,10 +27,12 @@ export async function registerDeviceForCurrentPlatform(
     Platform.OS === 'android'
       ? 'ANDROID'
       : Platform.OS === 'ios'
-        ? 'IOS'
-        : (() => {
-            throw new Error('Device enrollment is only supported on Android and iOS.');
-          })();
+      ? 'IOS'
+      : (() => {
+          throw new Error(
+            'Device enrollment is only supported on Android and iOS.',
+          );
+        })();
   if (registrationInFlight) return registrationInFlight;
   const attempt = submitDeviceEnrollment(accessToken, studentId, platform);
   registrationInFlight = attempt;
@@ -45,7 +50,10 @@ async function submitDeviceEnrollment(
 ): Promise<void> {
   if (!pendingEnrollment) {
     const challenge = await createDeviceEnrollmentChallenge(accessToken);
-    const key = await registerDevice(challenge.challenge_id, challenge.challenge);
+    const key = await registerDevice(
+      challenge.challenge_id,
+      challenge.challenge,
+    );
     pendingEnrollment = {
       challengeId: challenge.challenge_id,
       registration: {
