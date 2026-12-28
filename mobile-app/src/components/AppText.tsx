@@ -1,11 +1,6 @@
 import { Text as NativeText, type TextProps } from 'react-native';
-import { typography } from '../theme';
+import { fontFamily } from '../design/tokens';
 
 export default function AppText(props: TextProps) {
-  return (
-    <NativeText
-      {...props}
-      style={[props.style, { fontFamily: typography.fontFamily }]}
-    />
-  );
+  return <NativeText {...props} style={[{ fontFamily }, props.style]} />;
 }

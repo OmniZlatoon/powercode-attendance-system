@@ -293,7 +293,9 @@ describe('student API client', () => {
       }),
     );
 
-    await expect(createDeviceEnrollmentChallenge('student-token')).resolves.toEqual({
+    await expect(
+      createDeviceEnrollmentChallenge('student-token'),
+    ).resolves.toEqual({
       challenge_id: 'c3c6b96f-1969-4dfb-90cc-dedbe185ff56',
       challenge: 'A'.repeat(43),
       expires_at: '2026-01-01T00:05:00.000Z',
@@ -316,7 +318,9 @@ describe('student API client', () => {
       }),
     );
 
-    await expect(createDeviceEnrollmentChallenge('student-token')).rejects.toMatchObject({
+    await expect(
+      createDeviceEnrollmentChallenge('student-token'),
+    ).rejects.toMatchObject({
       code: 'INVALID_RESPONSE',
     });
   });

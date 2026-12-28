@@ -4,6 +4,7 @@ import Geolocation from 'react-native-geolocation-service';
 import {
   captureGps,
   captureWifi,
+  ensureLocationServicesOn,
   normalizeBssid,
   normalizeSsid,
   requestLocationPermission,
@@ -73,6 +74,39 @@ describe('location permission', () => {
     requestAuthorization.mockResolvedValueOnce('restricted');
     await expect(requestLocationPermission()).resolves.toBe('denied');
     expect(requestAuthorization).toHaveBeenCalledWith('whenInUse');
+  });
+});
+
+describe('location services check', () => {
+  it('reports iOS Location Services switched off', async () => {
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' });
+    requestAuthorization.mockResolvedValueOnce('disabled');
+    await expect(requestLocationPermission()).resolves.toBe('services_off');
+  });
+
+  it('runs a fresh settings check that may show the system dialog', async () => {
+    getCurrentPosition.mockImplementationOnce(success =>
+      success(position() as never),
+    );
+    await expect(ensureLocationServicesOn()).resolves.toBe('on');
+    expect(getCurrentPosition.mock.calls[0][2]).toMatchObject({
+      maximumAge: 0,
+      showLocationDialog: true,
+    });
+  });
+
+  it.each([
+    [3, 'on'],
+    [2, 'off'],
+    [5, 'off'],
+    [4, 'unknown'],
+    [-1, 'unknown'],
+    [1, 'unknown'],
+  ])('maps error code %i to %s', async (code, expected) => {
+    getCurrentPosition.mockImplementationOnce((_success, failure) =>
+      failure?.({ code, message: 'x' } as never),
+    );
+    await expect(ensureLocationServicesOn()).resolves.toBe(expected);
   });
 });
 

@@ -4,6 +4,26 @@
 
 ### Added
 
+- Redesigned the student mobile app: a dashboard, history, sync queue and
+  profile shell with a bottom navigation bar, five selectable themes, a guided
+  scan flow and a record detail screen. History supports search, filters and
+  paging.
+- Added an attendance chart to the student dashboard. Students switch between
+  day, week, month and year periods and between line, bar, heatmap and
+  check-in-time histogram views, tap a point for exact numbers, zoom the line
+  chart, and open a full landscape view. The app stays in portrait; only the
+  full view turns the chart.
+- Added sharing of an attendance record as an image from the record detail
+  screen (`react-native-view-shot` and `react-native-share`; rebuild the
+  APK).
+- Added a hall-survey tool, shown only to the test student account, that
+  captures a hall's centre coordinates and the current network's range.
+- Attendance history now returns `hall_name` and `wifi_network`. The
+  network name is the approved campus SSID stored when Wi-Fi was verified
+  (migration 011); raw Wi-Fi details are still not stored.
+- Documented the geofence radius and campus network setup in
+  `docs/geofence-radius.md` and `docs/campus-network-setup.md`.
+
 - Added lecture halls and campus Wi-Fi networks as database records
   (migration 010), managed by ADMIN and SUPER_ADMIN through
   `/api/lecture-halls` and `/api/wifi-configs`. Halls and networks are linked

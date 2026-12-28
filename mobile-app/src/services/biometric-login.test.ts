@@ -49,7 +49,10 @@ const session: StudentSession = {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+  Object.defineProperty(Platform, 'OS', {
+    configurable: true,
+    value: 'android',
+  });
   createChallenge.mockResolvedValue({
     challenge_id: 'c3c6b96f-1969-4dfb-90cc-dedbe185ff56',
     challenge: 'A'.repeat(43),
@@ -64,9 +67,9 @@ beforeEach(() => {
 });
 
 it('uses the registered key to prove a challenge before requesting a session', async () => {
-  await expect(
-    loginStudentBiometrically(' lmUI-26-0001 '),
-  ).resolves.toEqual(session);
+  await expect(loginStudentBiometrically(' lmUI-26-0001 ')).resolves.toEqual(
+    session,
+  );
 
   const transcript = [
     'powercode-attendance:student-biometric-login:v1',
@@ -99,7 +102,9 @@ it('requires a matricule before requesting a challenge', async () => {
 });
 
 it('does not submit a session request when biometric signing fails', async () => {
-  signProof.mockRejectedValue(new Error('Biometric confirmation was cancelled.'));
+  signProof.mockRejectedValue(
+    new Error('Biometric confirmation was cancelled.'),
+  );
 
   await expect(loginStudentBiometrically('LMUI-26-0001')).rejects.toThrow(
     'Biometric confirmation was cancelled.',

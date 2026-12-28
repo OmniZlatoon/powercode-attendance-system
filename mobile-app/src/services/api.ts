@@ -9,7 +9,8 @@ const API_TIMEOUT_MS = 15_000;
  * SRS FR-13 / NFR-07: an online challenge that is not issued within 3 s is
  * abandoned so the student is not left waiting; Wave 4 adds the offline path.
  */
-export const ATTENDANCE_CHALLENGE_TIMEOUT_MS = 3_000;
+export const ATTENDANCE_CHALLENGE_TARGET_MS = 3_000;
+export const ATTENDANCE_CHALLENGE_TIMEOUT_MS = ATTENDANCE_CHALLENGE_TARGET_MS;
 
 export type ApiHealth = {
   status: 'ok';
@@ -141,6 +142,10 @@ export type AttendanceRecord = {
 export type AttendanceHistoryItem = AttendanceRecord & {
   course_name: string;
   course_code: string;
+  /** The session's lecture hall; null for sessions opened before halls. */
+  hall_name: string | null;
+  /** The approved campus network that verified the scan, if one did. */
+  wifi_network: string | null;
 };
 
 export type AttendanceHistoryPage = {
@@ -419,10 +424,14 @@ function parseAttendanceHistoryItem(
   ) {
     return null;
   }
+  const optionalText = (field: unknown) =>
+    typeof field === 'string' && field.length > 0 ? field : null;
   return {
     ...record,
     course_name: value.course_name,
     course_code: value.course_code,
+    hall_name: optionalText(value.hall_name),
+    wifi_network: optionalText(value.wifi_network),
   };
 }
 

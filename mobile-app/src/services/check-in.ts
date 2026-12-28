@@ -1,5 +1,6 @@
 import {
   ApiClientError,
+  ATTENDANCE_CHALLENGE_TIMEOUT_MS,
   createAttendanceChallenge,
   getAttendanceHistory,
   verifyOnlineAttendance,
@@ -108,7 +109,9 @@ function failed(
 const onlineUnavailable = failed(
   'ONLINE_UNAVAILABLE',
   'retry',
-  'The attendance server did not respond within 3 seconds. Move to a stronger connection and scan the next code. Nothing was recorded.',
+  `The attendance server did not respond within ${
+    ATTENDANCE_CHALLENGE_TIMEOUT_MS / 1000
+  } seconds. Move to a stronger connection and scan the next code. Nothing was recorded.`,
 );
 
 const sessionExpired = failed(
