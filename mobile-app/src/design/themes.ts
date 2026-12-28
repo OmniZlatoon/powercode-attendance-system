@@ -49,14 +49,6 @@ export type Theme = {
   colors: Palette;
 };
 
-/** Google's four brand colours, used for small brand accents in every theme. */
-export const GOOGLE_ACCENTS = [
-  '#4285F4',
-  '#EA4335',
-  '#FBBC04',
-  '#34A853',
-] as const;
-
 const googleLight: Palette = {
   background: '#F8FAFD',
   surface: '#FFFFFF',

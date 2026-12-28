@@ -28,7 +28,6 @@ export default function AppHeader({
     <View onLayout={onLayout} style={styles.header}>
       <BrandMark size={36} />
       <View style={styles.titles}>
-        <Text style={styles.eyebrow}>POWERCODE</Text>
         <Text
           numberOfLines={1}
           style={styles.title}
@@ -93,11 +92,6 @@ const useStyles = makeStyles(({ colors }) => ({
   },
   titles: {
     flex: 1,
-  },
-  eyebrow: {
-    ...type.overline,
-    fontSize: 10,
-    color: colors.textMuted,
   },
   title: {
     ...type.title,
