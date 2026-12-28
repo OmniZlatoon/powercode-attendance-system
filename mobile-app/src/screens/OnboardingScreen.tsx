@@ -12,7 +12,15 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { MaterialIcons } from '@react-native-vector-icons/material-icons/static';
 import AppText from '../components/AppText';
+import BrandMark from '../components/BrandMark';
+import Button from '../components/Button';
+import FadeIn from '../components/FadeIn';
+import PressableScale from '../components/PressableScale';
+import Spinner from '../components/Spinner';
+import { makeStyles, useTheme } from '../design/theme-store';
+import { fontFamily, radius, spacing, type } from '../design/tokens';
 import {
   ApiClientError,
   getDepartments,
@@ -25,7 +33,6 @@ import {
 } from '../services/api';
 import { registerDeviceForCurrentPlatform } from '../services/device-enrollment';
 import { useAuthStore } from '../state/authStore';
-import { colors, typography } from '../theme';
 
 const levels: StudentLevel[] = [200, 300, 400, 600];
 
@@ -43,6 +50,7 @@ type FieldProps = {
   testID: string;
 };
 
+/** A borderless, filled text field; the fill deepens while focused. */
 function Field({
   label,
   value,
@@ -54,23 +62,51 @@ function Field({
   autoComplete = 'off',
   testID,
 }: FieldProps) {
+  const { colors } = useTheme();
+  const styles = useStyles();
+  const [focused, setFocused] = useState(false);
+  const [revealed, setRevealed] = useState(false);
   return (
     <View style={styles.fieldGroup}>
-      <AppText style={styles.fieldLabel}>{label}</AppText>
-      <TextInput
-        accessibilityLabel={label}
-        autoCapitalize={autoCapitalize}
-        autoComplete={autoComplete}
-        keyboardType={keyboardType}
-        onChangeText={onChangeText}
-        placeholder={placeholder}
-        placeholderTextColor={colors.icon}
-        returnKeyType="next"
-        secureTextEntry={secureTextEntry}
-        style={styles.input}
-        testID={testID}
-        value={value}
-      />
+      <AppText
+        style={[styles.fieldLabel, focused && { color: colors.primary }]}
+      >
+        {label}
+      </AppText>
+      <View style={[styles.inputShell, focused && styles.inputShellFocused]}>
+        <TextInput
+          accessibilityLabel={label}
+          autoCapitalize={autoCapitalize}
+          autoComplete={autoComplete}
+          keyboardType={keyboardType}
+          onBlur={() => setFocused(false)}
+          onChangeText={onChangeText}
+          onFocus={() => setFocused(true)}
+          placeholder={placeholder}
+          placeholderTextColor={colors.textMuted}
+          returnKeyType="next"
+          secureTextEntry={secureTextEntry && !revealed}
+          selectionColor={colors.primary}
+          style={styles.input}
+          testID={testID}
+          value={value}
+        />
+        {secureTextEntry ? (
+          <Pressable
+            accessibilityLabel={revealed ? 'Hide password' : 'Show password'}
+            accessibilityRole="button"
+            hitSlop={10}
+            onPress={() => setRevealed(current => !current)}
+          >
+            <MaterialIcons
+              accessible={false}
+              color={colors.textMuted}
+              name={revealed ? 'visibility-off' : 'visibility'}
+              size={20}
+            />
+          </Pressable>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -88,9 +124,13 @@ export default function OnboardingScreen({
   restoreError: string | null;
   onRetryRestore: () => void;
 }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
   const [tab, setTab] = useState<OnboardingTab>('signIn');
   const [slideDirection, setSlideDirection] = useState<-1 | 1>(1);
   const tabSlideProgress = useRef(new Animated.Value(1)).current;
+  const tabIndicator = useRef(new Animated.Value(0)).current;
+  const [segmentWidth, setSegmentWidth] = useState(0);
   const [bindingStudent, setBindingStudent] = useState<StudentProfile | null>(
     null,
   );
@@ -110,6 +150,9 @@ export default function OnboardingScreen({
   const [formError, setFormError] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
   const [isSubmitting, setSubmitting] = useState(false);
+  const [pendingAction, setPendingAction] = useState<
+    'password' | 'biometric' | null
+  >(null);
   const matriculePrefill = useAuthStore(state => state.matriculePrefill);
   const setMatriculePrefill = useAuthStore(state => state.setMatriculePrefill);
   const signIn = useAuthStore(state => state.signIn);
@@ -117,6 +160,15 @@ export default function OnboardingScreen({
     state => state.signInWithBiometrics,
   );
   const signInWithSession = useAuthStore(state => state.signInWithSession);
+
+  useEffect(() => {
+    Animated.timing(tabIndicator, {
+      toValue: tab === 'signIn' ? 0 : 1,
+      duration: 260,
+      easing: Easing.bezier(0.2, 0, 0, 1),
+      useNativeDriver: true,
+    }).start();
+  }, [tab, tabIndicator]);
 
   const loadDepartments = useCallback(async () => {
     setDepartmentsLoading(true);
@@ -151,7 +203,7 @@ export default function OnboardingScreen({
     setTab(nextTab);
     Animated.timing(tabSlideProgress, {
       toValue: 1,
-      duration: 220,
+      duration: 260,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start();
@@ -169,6 +221,7 @@ export default function OnboardingScreen({
     }
     setSubmitting(true);
     try {
+      setPendingAction('password');
       await signIn(trimmedIdentifier, signInPassword);
       setSignInPassword('');
     } catch (error) {
@@ -180,6 +233,7 @@ export default function OnboardingScreen({
       );
     } finally {
       setSubmitting(false);
+      setPendingAction(null);
     }
   };
 
@@ -193,6 +247,7 @@ export default function OnboardingScreen({
     }
     setSubmitting(true);
     try {
+      setPendingAction('biometric');
       await signInWithBiometrics(trimmedIdentifier);
       setSignInPassword('');
     } catch (error) {
@@ -204,6 +259,7 @@ export default function OnboardingScreen({
       );
     } finally {
       setSubmitting(false);
+      setPendingAction(null);
     }
   };
 
@@ -248,7 +304,9 @@ export default function OnboardingScreen({
       setBindingStudent(student);
       setFormError('');
       try {
-        setEnrollmentSession(await loginStudent(cleanEmail, registrationPassword));
+        setEnrollmentSession(
+          await loginStudent(cleanEmail, registrationPassword),
+        );
       } catch (error) {
         setFormError(
           errorMessage(
@@ -263,6 +321,7 @@ export default function OnboardingScreen({
       );
     } finally {
       setSubmitting(false);
+      setPendingAction(null);
     }
   };
 
@@ -305,12 +364,18 @@ export default function OnboardingScreen({
       );
     } finally {
       setSubmitting(false);
+      setPendingAction(null);
     }
   };
 
   const selectedDepartment = departments.find(
     department => department.dept_id === selectedDepartmentId,
   );
+
+  const indicatorShift = tabIndicator.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, segmentWidth],
+  });
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
@@ -321,150 +386,153 @@ export default function OnboardingScreen({
         <ScrollView
           contentContainerStyle={styles.page}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
-          <View style={styles.brand}>
-            <View style={styles.brandMark}>
-              <AppText style={styles.brandMarkText}>P</AppText>
-            </View>
-            <AppText style={styles.brandTitle}>Student Attendance</AppText>
-            <AppText style={styles.brandSubtitle}>
-              Landmark Metropolitan Institute, Buea
-            </AppText>
-          </View>
-
-          {bindingStudent ? (
-            <View style={styles.card}>
-              <View style={styles.bindingBadge}>
-                <AppText style={styles.bindingBadgeText}>
-                  {Platform.OS === 'android'
-                    ? 'ANDROID DEVICE ENROLLMENT'
-                    : 'IOS DEVICE ENROLLMENT'}
-                </AppText>
-              </View>
-              <AppText style={styles.cardTitle}>Device binding</AppText>
-              <AppText style={styles.bodyText}>
-                {Platform.OS === 'android'
-                  ? 'Your account is ready. Register this device with a secure signing key. Confirm your fingerprint or other supported strong biometric when prompted; the server verifies proof that this key belongs to your account.'
-                  : 'Your account is ready. Register this device with a Secure Enclave signing key. Confirm your biometric when prompted; the server verifies proof that this key belongs to your account.'}
+          <View style={styles.column}>
+            <FadeIn style={styles.brand}>
+              <BrandMark size={64} />
+              <AppText style={styles.brandTitle}>
+                {bindingStudent
+                  ? 'Secure this phone'
+                  : tab === 'signIn'
+                  ? 'Welcome back'
+                  : 'Create your account'}
               </AppText>
-              <View style={styles.profileSummary}>
-                <AppText style={styles.matricule}>
-                  {bindingStudent.matricule_number}
-                </AppText>
-                <AppText style={styles.summaryText}>
-                  {bindingStudent.department_name} · Level{' '}
-                  {bindingStudent.level}
-                </AppText>
-              </View>
-              {formError ? (
-                <View style={styles.warningNotice}>
-                  <AppText style={styles.noticeText}>{formError}</AppText>
-                </View>
-              ) : null}
-              <View style={styles.notice}>
-                <AppText style={styles.noticeText}>
-                  Enrollment requires an internet connection and an enrolled
-                  biometric. Device PIN, passcode, pattern, and password are
-                  not accepted as biometric substitutes.
-                </AppText>
-              </View>
-              {Platform.OS !== 'android' && Platform.OS !== 'ios' ? (
-                <View style={styles.warningNotice}>
-                  <AppText style={styles.noticeText}>
-                    Device enrollment is available only on Android and iOS.
+              <AppText style={styles.brandSubtitle}>
+                PowerCode Attendance
+              </AppText>
+            </FadeIn>
+
+            {bindingStudent ? (
+              <FadeIn delay={60}>
+                <View style={styles.bindingBadge}>
+                  <MaterialIcons
+                    accessible={false}
+                    color={colors.onPrimaryContainer}
+                    name="fingerprint"
+                    size={16}
+                  />
+                  <AppText style={styles.bindingBadgeText}>
+                    {Platform.OS === 'android'
+                      ? 'ANDROID DEVICE ENROLLMENT'
+                      : 'IOS DEVICE ENROLLMENT'}
                   </AppText>
                 </View>
-              ) : null}
-              <PrimaryButton
-                disabled={
-                  isSubmitting ||
-                  (Platform.OS !== 'android' && Platform.OS !== 'ios') ||
-                  !enrollmentSession
-                }
-                label={
-                  isSubmitting
-                    ? 'Registering device…'
-                    : Platform.OS === 'android' || Platform.OS === 'ios'
+                <AppText style={styles.sectionTitle}>Device binding</AppText>
+                <AppText style={styles.bodyText}>
+                  {Platform.OS === 'android'
+                    ? 'Your account is ready. Register this device with a secure signing key. Confirm your fingerprint or other supported strong biometric when prompted; the server verifies proof that this key belongs to your account.'
+                    : 'Your account is ready. Register this device with a Secure Enclave signing key. Confirm your biometric when prompted; the server verifies proof that this key belongs to your account.'}
+                </AppText>
+                <View style={styles.profileSummary}>
+                  <AppText style={styles.matricule}>
+                    {bindingStudent.matricule_number}
+                  </AppText>
+                  <AppText style={styles.summaryText}>
+                    {bindingStudent.department_name} · Level{' '}
+                    {bindingStudent.level}
+                  </AppText>
+                </View>
+                {formError ? <Notice tone="warning" text={formError} /> : null}
+                <Notice
+                  tone="info"
+                  text="Enrollment requires an internet connection and an enrolled biometric. Device PIN, passcode, pattern, and password are not accepted as biometric substitutes."
+                />
+                {Platform.OS !== 'android' && Platform.OS !== 'ios' ? (
+                  <Notice
+                    tone="warning"
+                    text="Device enrollment is available only on Android and iOS."
+                  />
+                ) : null}
+                <Button
+                  disabled={
+                    (Platform.OS !== 'android' && Platform.OS !== 'ios') ||
+                    !enrollmentSession
+                  }
+                  icon="fingerprint"
+                  label={
+                    isSubmitting
+                      ? 'Registering device…'
+                      : Platform.OS === 'android' || Platform.OS === 'ios'
                       ? enrollmentSession
                         ? 'Register this device'
                         : 'Sign in required'
                       : 'Device not supported'
-                }
-                onPress={() => handleDeviceRegistration()}
-                testID="register-device"
-              />
-              <Pressable
-                accessibilityRole="button"
-                disabled={isSubmitting}
-                onPress={returnToSignIn}
-                style={styles.bindingBackButton}
-                testID="return-to-sign-in"
-              >
-                <AppText style={styles.bindingBackButtonText}>
-                  Return to sign in
+                  }
+                  loading={isSubmitting}
+                  onPress={() => handleDeviceRegistration()}
+                  style={{ marginTop: spacing.lg }}
+                  testID="register-device"
+                />
+                <Button
+                  disabled={isSubmitting}
+                  label="Return to sign in"
+                  onPress={returnToSignIn}
+                  style={{ marginTop: spacing.sm }}
+                  testID="return-to-sign-in"
+                  variant="text"
+                />
+                <AppText style={styles.footnote}>
+                  Enrollment completes only after the server verifies the
+                  challenge-bound key proof and records this device. The server
+                  does not independently attest the phone hardware.
                 </AppText>
-              </Pressable>
-              <AppText style={styles.bindingFootnote}>
-                Enrollment completes only after the server verifies the
-                challenge-bound key proof and records this device. The server
-                does not independently attest the phone hardware.
-              </AppText>
-            </View>
-          ) : (
-            <View style={styles.card}>
-              <View
-                accessibilityRole="tablist"
-                style={styles.tabs}
-                testID="onboarding-tabs"
-              >
-                <TabButton
-                  active={tab === 'signIn'}
-                  label="Sign In"
-                  onPress={() => changeTab('signIn')}
-                  testID="tab-sign-in"
-                />
-                <TabButton
-                  active={tab === 'register'}
-                  label="Create Account"
-                  onPress={() => changeTab('register')}
-                  testID="tab-create-account"
-                />
-              </View>
-
-              {restoreError ? (
-                <View style={styles.warningNotice}>
-                  <AppText style={styles.noticeText}>{restoreError}</AppText>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={onRetryRestore}
-                    style={styles.inlineAction}
-                    testID="retry-session-restore"
-                  >
-                    <AppText style={styles.inlineActionText}>
-                      Retry session check
-                    </AppText>
-                  </Pressable>
-                </View>
-              ) : null}
-
-              {statusMessage ? (
-                <View style={styles.successNotice}>
-                  <AppText style={styles.successText}>{statusMessage}</AppText>
-                </View>
-              ) : null}
-              {formError ? (
+              </FadeIn>
+            ) : (
+              <FadeIn delay={60}>
                 <View
-                  accessibilityLiveRegion="polite"
-                  style={styles.errorNotice}
+                  accessibilityRole="tablist"
+                  onLayout={event =>
+                    setSegmentWidth((event.nativeEvent.layout.width - 8) / 2)
+                  }
+                  style={styles.tabs}
+                  testID="onboarding-tabs"
                 >
-                  <AppText style={styles.errorText}>{formError}</AppText>
+                  <Animated.View
+                    style={[
+                      styles.tabIndicator,
+                      {
+                        width: segmentWidth,
+                        transform: [{ translateX: indicatorShift }],
+                      },
+                    ]}
+                  />
+                  <TabButton
+                    active={tab === 'signIn'}
+                    label="Sign In"
+                    onPress={() => changeTab('signIn')}
+                    testID="tab-sign-in"
+                  />
+                  <TabButton
+                    active={tab === 'register'}
+                    label="Create Account"
+                    onPress={() => changeTab('register')}
+                    testID="tab-create-account"
+                  />
                 </View>
-              ) : null}
 
-              <Animated.View
-                style={[
-                  styles.formContent,
-                  {
+                {restoreError ? (
+                  <View style={styles.noticeWrap}>
+                    <Notice tone="warning" text={restoreError} />
+                    <Button
+                      label="Retry session check"
+                      onPress={onRetryRestore}
+                      size="md"
+                      testID="retry-session-restore"
+                      variant="text"
+                    />
+                  </View>
+                ) : null}
+                {statusMessage ? (
+                  <Notice tone="success" text={statusMessage} />
+                ) : null}
+                {formError ? (
+                  <Notice live tone="danger" text={formError} />
+                ) : null}
+
+                <Animated.View
+                  style={{
+                    opacity: tabSlideProgress,
                     transform: [
                       {
                         translateX: tabSlideProgress.interpolate({
@@ -473,184 +541,214 @@ export default function OnboardingScreen({
                         }),
                       },
                     ],
-                  },
-                ]}
-              >
-                {tab === 'signIn' ? (
-                  <View>
-                    <Field
-                      autoCapitalize="none"
-                      autoComplete="username"
-                      label="Matricule Number or University Email"
-                      onChangeText={setIdentifier}
-                      placeholder="LMUI-26-0001"
-                      testID="student-identifier"
-                      value={identifier}
-                    />
-                    <Field
-                      autoCapitalize="none"
-                      autoComplete="password"
-                      label="Password"
-                      onChangeText={setSignInPassword}
-                      secureTextEntry
-                      testID="student-sign-in-password"
-                      value={signInPassword}
-                    />
-                    <PrimaryButton
-                      disabled={isSubmitting}
-                      label={isSubmitting ? 'Signing in…' : 'Sign In'}
-                      onPress={() => handleSignIn()}
-                      testID="student-sign-in-submit"
-                    />
-                    <Pressable
-                      accessibilityLabel="Sign in with biometrics"
-                      accessibilityRole="button"
-                      disabled={isSubmitting || !identifier.trim()}
-                      onPress={() => handleBiometricSignIn()}
-                      style={[
-                        styles.biometricSignInButton,
-                        (isSubmitting || !identifier.trim()) &&
-                          styles.buttonDisabled,
-                      ]}
-                      testID="student-biometric-sign-in"
-                    >
-                      <AppText style={styles.biometricSignInButtonText}>
-                        {isSubmitting
-                          ? 'Authenticating…'
-                          : 'Sign in with biometrics'}
-                      </AppText>
-                    </Pressable>
-                    <AppText style={styles.biometricSignInHelper}>
-                      Use the matricule number and device enrolled to your
-                      account. Password sign-in remains available.
-                    </AppText>
-                  </View>
-                ) : (
-                  <View>
-                    <Field
-                      autoComplete="name"
-                      label="Full Name"
-                      onChangeText={setFullname}
-                      placeholder="Your full name"
-                      testID="student-fullname"
-                      value={fullname}
-                    />
-                    <Field
-                      autoCapitalize="none"
-                      autoComplete="email"
-                      keyboardType="email-address"
-                      label="University Email"
-                      onChangeText={setEmail}
-                      placeholder="name@lmui.edu.cm"
-                      testID="student-email"
-                      value={email}
-                    />
-                    <View style={styles.fieldGroup}>
-                      <AppText style={styles.fieldLabel}>Department</AppText>
-                      <Pressable
-                        accessibilityLabel="Choose department"
-                        accessibilityRole="button"
-                        disabled={
-                          departmentsLoading || departments.length === 0
+                  }}
+                >
+                  {tab === 'signIn' ? (
+                    <View>
+                      <Field
+                        autoCapitalize="none"
+                        autoComplete="username"
+                        label="Matricule Number or University Email"
+                        onChangeText={setIdentifier}
+                        placeholder="LMUI-26-0001"
+                        testID="student-identifier"
+                        value={identifier}
+                      />
+                      <Field
+                        autoCapitalize="none"
+                        autoComplete="password"
+                        label="Password"
+                        onChangeText={setSignInPassword}
+                        placeholder="Your password"
+                        secureTextEntry
+                        testID="student-sign-in-password"
+                        value={signInPassword}
+                      />
+                      <Button
+                        disabled={isSubmitting && pendingAction !== 'password'}
+                        label={
+                          pendingAction === 'password'
+                            ? 'Signing in…'
+                            : 'Sign In'
                         }
-                        onPress={() => setDepartmentModalVisible(true)}
-                        style={styles.selectInput}
-                        testID="department-picker"
-                      >
-                        <AppText
-                          numberOfLines={1}
-                          style={[
-                            styles.selectText,
-                            !selectedDepartment && styles.placeholderText,
-                          ]}
-                        >
-                          {departmentsLoading
-                            ? 'Loading departments…'
-                            : selectedDepartment?.dept_name ??
-                              'Choose your department'}
-                        </AppText>
-                        <AppText style={styles.chevron}>⌄</AppText>
-                      </Pressable>
-                      {departmentError ? (
-                        <View>
-                          <AppText style={styles.helperError}>
-                            {departmentError}
-                          </AppText>
-                          <Pressable
-                            accessibilityRole="button"
-                            onPress={() => loadDepartments()}
-                            style={styles.inlineAction}
-                          >
-                            <AppText style={styles.inlineActionText}>
-                              Try again
-                            </AppText>
-                          </Pressable>
-                        </View>
-                      ) : null}
-                    </View>
-
-                    <View style={styles.fieldGroup}>
-                      <AppText style={styles.fieldLabel}>
-                        Academic Level
+                        loading={pendingAction === 'password'}
+                        onPress={() => handleSignIn()}
+                        style={{ marginTop: spacing.sm }}
+                        testID="student-sign-in-submit"
+                      />
+                      <View style={styles.divider}>
+                        <View style={styles.dividerLine} />
+                        <AppText style={styles.dividerText}>or</AppText>
+                        <View style={styles.dividerLine} />
+                      </View>
+                      <Button
+                        accessibilityLabel="Sign in with biometrics"
+                        disabled={
+                          (isSubmitting && pendingAction !== 'biometric') ||
+                          !identifier.trim()
+                        }
+                        icon="fingerprint"
+                        label={
+                          pendingAction === 'biometric'
+                            ? 'Authenticating…'
+                            : 'Sign in with biometrics'
+                        }
+                        loading={pendingAction === 'biometric'}
+                        onPress={() => handleBiometricSignIn()}
+                        testID="student-biometric-sign-in"
+                        variant="tonal"
+                      />
+                      <AppText style={styles.helperCenter}>
+                        Use the matricule number and device enrolled to your
+                        account. Password sign-in remains available.
                       </AppText>
-                      <View style={styles.levelPicker}>
-                        {levels.map(option => (
-                          <Pressable
-                            accessibilityLabel={`Level ${option}`}
-                            accessibilityRole="radio"
-                            accessibilityState={{ selected: option === level }}
-                            key={option}
-                            onPress={() => setLevel(option)}
-                            style={[
-                              styles.levelOption,
-                              option === level && styles.levelOptionSelected,
-                            ]}
-                            testID={`level-${option}`}
-                          >
+                    </View>
+                  ) : (
+                    <View>
+                      <Field
+                        autoComplete="name"
+                        label="Full Name"
+                        onChangeText={setFullname}
+                        placeholder="Your full name"
+                        testID="student-fullname"
+                        value={fullname}
+                      />
+                      <Field
+                        autoCapitalize="none"
+                        autoComplete="email"
+                        keyboardType="email-address"
+                        label="University Email"
+                        onChangeText={setEmail}
+                        placeholder="name@lmui.edu.cm"
+                        testID="student-email"
+                        value={email}
+                      />
+                      <View style={styles.fieldGroup}>
+                        <AppText style={styles.fieldLabel}>Department</AppText>
+                        <PressableScale
+                          accessibilityLabel="Choose department"
+                          accessibilityRole="button"
+                          disabled={
+                            departmentsLoading || departments.length === 0
+                          }
+                          onPress={() => setDepartmentModalVisible(true)}
+                          scaleTo={0.98}
+                          testID="department-picker"
+                        >
+                          <View style={styles.inputShell}>
+                            {departmentsLoading ? (
+                              <Spinner size={16} thickness={2} />
+                            ) : null}
                             <AppText
+                              numberOfLines={1}
                               style={[
-                                styles.levelText,
-                                option === level && styles.levelTextSelected,
+                                styles.selectText,
+                                !selectedDepartment && styles.placeholderText,
                               ]}
                             >
-                              {option}
+                              {departmentsLoading
+                                ? 'Loading departments…'
+                                : selectedDepartment?.dept_name ??
+                                  'Choose your department'}
                             </AppText>
-                          </Pressable>
-                        ))}
+                            <MaterialIcons
+                              accessible={false}
+                              color={colors.textMuted}
+                              name="expand-more"
+                              size={22}
+                            />
+                          </View>
+                        </PressableScale>
+                        {departmentError ? (
+                          <View>
+                            <AppText style={styles.helperError}>
+                              {departmentError}
+                            </AppText>
+                            <Button
+                              label="Try again"
+                              onPress={() => loadDepartments()}
+                              size="md"
+                              variant="text"
+                            />
+                          </View>
+                        ) : null}
                       </View>
-                    </View>
-                    <Field
-                      autoCapitalize="none"
-                      autoComplete="password"
-                      label="Password"
-                      onChangeText={setRegistrationPassword}
-                      secureTextEntry
-                      testID="student-register-password"
-                      value={registrationPassword}
-                    />
-                    <AppText style={styles.helperText}>
-                      Use at least 12 characters. Your matricule is generated
-                      securely after account creation.
-                    </AppText>
-                    <PrimaryButton
-                      disabled={isSubmitting || departments.length === 0}
-                      label={
-                        isSubmitting
-                          ? 'Creating account…'
-                          : 'Continue to Device Binding'
-                      }
-                      onPress={() => handleRegister()}
-                      testID="student-register-submit"
-                    />
-                  </View>
-                )}
-              </Animated.View>
-            </View>
-          )}
 
-          <AppText style={styles.footer}>
-            PowerCode Solutions · Privacy-Aware Attendance
-          </AppText>
+                      <View style={styles.fieldGroup}>
+                        <AppText style={styles.fieldLabel}>
+                          Academic Level
+                        </AppText>
+                        <View style={styles.levelPicker}>
+                          {levels.map(option => (
+                            <PressableScale
+                              accessibilityLabel={`Level ${option}`}
+                              accessibilityRole="radio"
+                              accessibilityState={{
+                                selected: option === level,
+                              }}
+                              key={option}
+                              onPress={() => setLevel(option)}
+                              scaleTo={0.94}
+                              style={styles.levelOptionWrap}
+                              testID={`level-${option}`}
+                            >
+                              <View
+                                style={[
+                                  styles.levelOption,
+                                  option === level &&
+                                    styles.levelOptionSelected,
+                                ]}
+                              >
+                                <AppText
+                                  style={[
+                                    styles.levelText,
+                                    option === level &&
+                                      styles.levelTextSelected,
+                                  ]}
+                                >
+                                  {option}
+                                </AppText>
+                              </View>
+                            </PressableScale>
+                          ))}
+                        </View>
+                      </View>
+                      <Field
+                        autoCapitalize="none"
+                        autoComplete="password"
+                        label="Password"
+                        onChangeText={setRegistrationPassword}
+                        placeholder="At least 12 characters"
+                        secureTextEntry
+                        testID="student-register-password"
+                        value={registrationPassword}
+                      />
+                      <AppText style={styles.helperText}>
+                        Use at least 12 characters. Your matricule is generated
+                        securely after account creation.
+                      </AppText>
+                      <Button
+                        disabled={departments.length === 0}
+                        icon={isSubmitting ? undefined : 'arrow-forward'}
+                        label={
+                          isSubmitting
+                            ? 'Creating account…'
+                            : 'Continue to Device Binding'
+                        }
+                        loading={isSubmitting}
+                        onPress={() => handleRegister()}
+                        testID="student-register-submit"
+                      />
+                    </View>
+                  )}
+                </Animated.View>
+              </FadeIn>
+            )}
+
+            <AppText style={styles.footer}>
+              PowerCode Solutions · Privacy-Aware Attendance
+            </AppText>
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
 
@@ -662,32 +760,46 @@ export default function OnboardingScreen({
       >
         <View style={styles.modalScrim}>
           <View style={styles.departmentModal}>
+            <View style={styles.sheetHandle} />
             <AppText style={styles.modalTitle}>Choose your department</AppText>
             <ScrollView style={styles.departmentList}>
-              {departments.map(department => (
-                <Pressable
-                  accessibilityRole="button"
-                  key={department.dept_id}
-                  onPress={() => {
-                    setSelectedDepartmentId(department.dept_id);
-                    setDepartmentModalVisible(false);
-                  }}
-                  style={styles.departmentOption}
-                  testID={`department-option-${department.dept_id}`}
-                >
-                  <AppText style={styles.departmentName}>
-                    {department.dept_name}
-                  </AppText>
-                </Pressable>
-              ))}
+              {departments.map(department => {
+                const selected = department.dept_id === selectedDepartmentId;
+                return (
+                  <Pressable
+                    accessibilityRole="button"
+                    key={department.dept_id}
+                    onPress={() => {
+                      setSelectedDepartmentId(department.dept_id);
+                      setDepartmentModalVisible(false);
+                    }}
+                    style={[
+                      styles.departmentOption,
+                      selected && styles.departmentOptionSelected,
+                    ]}
+                    testID={`department-option-${department.dept_id}`}
+                  >
+                    <AppText style={styles.departmentName}>
+                      {department.dept_name}
+                    </AppText>
+                    {selected ? (
+                      <MaterialIcons
+                        accessible={false}
+                        color={colors.primary}
+                        name="check"
+                        size={20}
+                      />
+                    ) : null}
+                  </Pressable>
+                );
+              })}
             </ScrollView>
-            <Pressable
-              accessibilityRole="button"
+            <Button
+              label="Cancel"
               onPress={() => setDepartmentModalVisible(false)}
-              style={styles.modalCancel}
-            >
-              <AppText style={styles.inlineActionText}>Cancel</AppText>
-            </Pressable>
+              size="md"
+              variant="text"
+            />
           </View>
         </View>
       </Modal>
@@ -695,27 +807,54 @@ export default function OnboardingScreen({
   );
 }
 
-function PrimaryButton({
-  label,
-  onPress,
-  disabled = false,
-  testID,
+function Notice({
+  tone,
+  text,
+  live = false,
 }: {
-  label: string;
-  onPress: () => void;
-  disabled?: boolean;
-  testID: string;
+  tone: 'info' | 'success' | 'warning' | 'danger';
+  text: string;
+  live?: boolean;
 }) {
+  const { colors } = useTheme();
+  const styles = useStyles();
+  const palette = {
+    info: {
+      fg: colors.onPrimaryContainer,
+      bg: colors.primaryContainer,
+      icon: 'info' as const,
+    },
+    success: {
+      fg: colors.success,
+      bg: colors.successContainer,
+      icon: 'check-circle' as const,
+    },
+    warning: {
+      fg: colors.warning,
+      bg: colors.warningContainer,
+      icon: 'warning-amber' as const,
+    },
+    danger: {
+      fg: colors.danger,
+      bg: colors.dangerContainer,
+      icon: 'error-outline' as const,
+    },
+  }[tone];
   return (
-    <Pressable
-      accessibilityRole="button"
-      disabled={disabled}
-      onPress={onPress}
-      style={[styles.primaryButton, disabled && styles.buttonDisabled]}
-      testID={testID}
+    <View
+      accessibilityLiveRegion={live ? 'polite' : undefined}
+      style={[styles.notice, { backgroundColor: palette.bg }]}
     >
-      <AppText style={styles.primaryButtonText}>{label}</AppText>
-    </Pressable>
+      <MaterialIcons
+        accessible={false}
+        color={palette.fg}
+        name={palette.icon}
+        size={18}
+      />
+      <AppText style={[styles.noticeText, { color: palette.fg }]}>
+        {text}
+      </AppText>
+    </View>
   );
 }
 
@@ -730,12 +869,13 @@ function TabButton({
   onPress: () => void;
   testID: string;
 }) {
+  const styles = useStyles();
   return (
     <Pressable
       accessibilityRole="tab"
       accessibilityState={{ selected: active }}
       onPress={onPress}
-      style={[styles.tabButton, active && styles.tabButtonActive]}
+      style={styles.tabButton}
       testID={testID}
     >
       <AppText style={[styles.tabText, active && styles.tabTextActive]}>
@@ -745,7 +885,7 @@ function TabButton({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles(({ colors }) => ({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -755,360 +895,276 @@ const styles = StyleSheet.create({
   },
   page: {
     flexGrow: 1,
-    paddingHorizontal: 24,
-    paddingTop: 24,
-    paddingBottom: 20,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xxl,
+    paddingVertical: spacing.xxxl,
+  },
+  column: {
+    width: '100%',
+    maxWidth: 440,
+    alignSelf: 'center',
   },
   brand: {
-    alignItems: 'flex-start',
-    marginBottom: 20,
-  },
-  brandMark: {
-    width: 44,
-    height: 44,
-    borderRadius: 6,
     alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.primary,
-    marginBottom: 12,
-  },
-  brandMarkText: {
-    color: colors.surface,
-    fontSize: 28,
-    fontWeight: '700',
+    marginBottom: spacing.xxxl,
   },
   brandTitle: {
+    ...type.headline,
     color: colors.text,
-    fontSize: 24,
-    fontWeight: '600',
+    marginTop: spacing.xl,
+    textAlign: 'center',
   },
   brandSubtitle: {
-    marginTop: 5,
-    color: colors.secondary,
-    fontSize: 14,
-  },
-  card: {
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: 8,
-    padding: 20,
+    ...type.bodySmall,
+    color: colors.textSecondary,
+    marginTop: spacing.xs,
+    textAlign: 'center',
   },
   tabs: {
-    minHeight: 48,
     flexDirection: 'row',
-    borderRadius: 4,
-    backgroundColor: colors.fieldMuted,
-    borderColor: colors.border,
-    borderWidth: 1,
-    padding: 3,
-    marginBottom: 20,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surfaceMuted,
+    padding: 4,
+    marginBottom: spacing.xxl,
+  },
+  tabIndicator: {
+    position: 'absolute',
+    top: 4,
+    bottom: 4,
+    left: 4,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    shadowColor: '#000000',
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    // No elevation: on Android it would draw the pill over the tab labels.
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.outline,
   },
   tabButton: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 3,
-    paddingHorizontal: 8,
-  },
-  tabButtonActive: {
-    backgroundColor: colors.primarySoft,
   },
   tabText: {
-    color: colors.secondary,
-    fontSize: 15,
-    fontWeight: '500',
+    ...type.label,
+    fontSize: 14,
+    color: colors.textSecondary,
   },
   tabTextActive: {
-    color: colors.primaryText,
-    fontWeight: '600',
+    color: colors.text,
+  },
+  noticeWrap: {
+    marginBottom: spacing.sm,
+  },
+  notice: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    marginBottom: spacing.lg,
+  },
+  noticeText: {
+    ...type.bodySmall,
+    flex: 1,
   },
   fieldGroup: {
-    marginBottom: 14,
-  },
-  formContent: {
-    overflow: 'hidden',
+    marginBottom: spacing.lg,
   },
   fieldLabel: {
-    color: colors.secondary,
-    fontSize: 13,
-    fontWeight: '600',
-    marginBottom: 6,
+    ...type.caption,
+    color: colors.textSecondary,
+    marginBottom: spacing.sm,
+    marginLeft: spacing.xs,
   },
-  input: {
-    minHeight: 50,
-    borderRadius: 1,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.field,
-    color: colors.text,
-    fontSize: 16,
-    fontFamily: typography.fontFamily,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  selectInput: {
-    minHeight: 50,
+  inputShell: {
+    minHeight: 56,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    borderRadius: 1,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.field,
-    paddingHorizontal: 14,
+    gap: spacing.sm,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceMuted,
+    paddingHorizontal: spacing.lg,
+  },
+  inputShellFocused: {
+    backgroundColor: colors.primaryContainer,
+  },
+  input: {
+    flex: 1,
+    color: colors.text,
+    fontFamily,
+    fontSize: 16,
+    paddingVertical: 14,
   },
   selectText: {
     flex: 1,
     color: colors.text,
     fontSize: 16,
-    marginRight: 10,
   },
   placeholderText: {
-    color: colors.secondary,
+    color: colors.textMuted,
   },
-  chevron: {
-    color: colors.secondary,
-    fontSize: 24,
-    lineHeight: 26,
+  helperError: {
+    ...type.caption,
+    color: colors.danger,
+    marginTop: spacing.sm,
+  },
+  helperText: {
+    ...type.caption,
+    color: colors.textMuted,
+    marginTop: -spacing.sm,
+    marginBottom: spacing.xl,
+    marginLeft: spacing.xs,
+  },
+  helperCenter: {
+    ...type.caption,
+    color: colors.textMuted,
+    textAlign: 'center',
+    marginTop: spacing.md,
   },
   levelPicker: {
-    minHeight: 46,
     flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 4,
-    backgroundColor: colors.fieldMuted,
-    borderColor: colors.border,
-    borderWidth: 1,
-    padding: 3,
+    gap: spacing.sm,
+  },
+  levelOptionWrap: {
+    flex: 1,
   },
   levelOption: {
-    flex: 1,
-    minHeight: 38,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 3,
-  },
-  levelOptionSelected: {
-    backgroundColor: colors.primarySoft,
-  },
-  levelText: {
-    color: colors.secondary,
-    fontSize: 15,
-    fontWeight: '500',
-  },
-  levelTextSelected: {
-    color: colors.primary,
-    fontWeight: '700',
-  },
-  primaryButton: {
-    minHeight: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.primary,
-    borderRadius: 4,
-    paddingHorizontal: 16,
-    marginTop: 8,
-  },
-  primaryButtonText: {
-    color: colors.surface,
-    fontSize: 16,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  biometricSignInButton: {
     minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.surface,
-    borderColor: colors.primary,
-    borderWidth: 1,
-    borderRadius: 4,
-    paddingHorizontal: 16,
-    marginTop: 8,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceMuted,
   },
-  biometricSignInButtonText: {
-    color: colors.primary,
+  levelOptionSelected: {
+    backgroundColor: colors.primary,
+  },
+  levelText: {
+    ...type.label,
     fontSize: 15,
-    fontWeight: '600',
-    textAlign: 'center',
+    color: colors.textSecondary,
   },
-  biometricSignInHelper: {
-    color: colors.secondary,
-    fontSize: 12,
-    lineHeight: 17,
-    textAlign: 'center',
-    marginTop: 7,
+  levelTextSelected: {
+    color: colors.onPrimary,
   },
-  buttonDisabled: {
-    opacity: 0.55,
+  divider: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    marginVertical: spacing.xl,
   },
-  helperText: {
-    color: colors.secondary,
-    fontSize: 13,
-    lineHeight: 19,
-    marginTop: -7,
-    marginBottom: 9,
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: colors.outline,
   },
-  helperError: {
-    color: colors.danger,
-    fontSize: 13,
-    lineHeight: 19,
-    marginTop: 6,
-  },
-  inlineAction: {
-    alignSelf: 'flex-start',
-    paddingVertical: 6,
-    paddingRight: 8,
-  },
-  inlineActionText: {
-    color: colors.primary,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  warningNotice: {
-    borderRadius: 6,
-    backgroundColor: colors.warningSoft,
-    padding: 13,
-    marginBottom: 16,
-  },
-  notice: {
-    borderRadius: 6,
-    backgroundColor: colors.warningSoft,
-    padding: 14,
-    marginBottom: 16,
-  },
-  noticeText: {
-    color: colors.warning,
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  successNotice: {
-    borderRadius: 6,
-    backgroundColor: colors.successSoft,
-    padding: 13,
-    marginBottom: 16,
-  },
-  successText: {
-    color: colors.success,
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  errorNotice: {
-    borderRadius: 6,
-    backgroundColor: colors.dangerSoft,
-    padding: 13,
-    marginBottom: 16,
-  },
-  errorText: {
-    color: colors.danger,
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  cardTitle: {
-    color: colors.text,
-    fontSize: 24,
-    fontWeight: '600',
-    marginTop: 8,
-  },
-  bodyText: {
-    color: colors.secondary,
-    fontSize: 15,
-    lineHeight: 23,
-    marginTop: 9,
+  dividerText: {
+    ...type.caption,
+    color: colors.textMuted,
   },
   bindingBadge: {
-    alignSelf: 'flex-start',
-    backgroundColor: colors.primarySoft,
-    borderRadius: 4,
-    paddingHorizontal: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'center',
+    borderRadius: radius.pill,
+    backgroundColor: colors.primaryContainer,
+    paddingHorizontal: 12,
     paddingVertical: 6,
   },
   bindingBadgeText: {
-    color: colors.primaryText,
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.8,
+    ...type.overline,
+    fontSize: 10,
+    color: colors.onPrimaryContainer,
+  },
+  sectionTitle: {
+    ...type.title,
+    color: colors.text,
+    textAlign: 'center',
+    marginTop: spacing.lg,
+  },
+  bodyText: {
+    ...type.bodySmall,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    marginTop: spacing.sm,
   },
   profileSummary: {
-    backgroundColor: colors.field,
-    borderRadius: 6,
-    padding: 15,
-    marginTop: 18,
-    marginBottom: 14,
+    alignItems: 'center',
+    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceMuted,
+    padding: spacing.lg,
+    marginVertical: spacing.xl,
   },
   matricule: {
+    ...type.title,
     color: colors.text,
-    fontSize: 17,
-    fontWeight: '700',
-    letterSpacing: 0.4,
+    letterSpacing: 1,
   },
   summaryText: {
-    color: colors.secondary,
-    fontSize: 14,
-    marginTop: 5,
-  },
-  bindingBackButton: {
-    alignItems: 'center',
-    paddingVertical: 12,
+    ...type.caption,
+    color: colors.textSecondary,
     marginTop: 4,
   },
-  bindingBackButtonText: {
-    color: colors.primary,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  bindingFootnote: {
-    color: colors.secondary,
-    fontSize: 13,
-    lineHeight: 19,
+  footnote: {
+    ...type.caption,
+    color: colors.textMuted,
     textAlign: 'center',
-    marginTop: 13,
+    marginTop: spacing.lg,
   },
   footer: {
-    color: colors.secondary,
-    fontSize: 12,
+    ...type.caption,
+    color: colors.textMuted,
     textAlign: 'center',
-    marginTop: 22,
-    marginBottom: 4,
+    marginTop: spacing.xxxl,
   },
   modalScrim: {
     flex: 1,
     justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0, 0, 0, 0.38)',
+    backgroundColor: colors.scrim,
   },
   departmentModal: {
-    maxHeight: '78%',
+    maxHeight: '75%',
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
     backgroundColor: colors.surface,
-    borderTopLeftRadius: 12,
-    borderTopRightRadius: 12,
-    paddingTop: 22,
-    paddingHorizontal: 20,
-    paddingBottom: 28,
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.xxl,
+  },
+  sheetHandle: {
+    alignSelf: 'center',
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.outline,
+    marginBottom: spacing.lg,
   },
   modalTitle: {
+    ...type.titleSmall,
     color: colors.text,
-    fontSize: 20,
-    fontWeight: '600',
-    marginBottom: 14,
+    marginBottom: spacing.md,
   },
   departmentList: {
-    flexGrow: 0,
+    marginBottom: spacing.sm,
   },
   departmentOption: {
-    minHeight: 50,
-    justifyContent: 'center',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+  },
+  departmentOptionSelected: {
+    backgroundColor: colors.primaryContainer,
   },
   departmentName: {
+    ...type.body,
     color: colors.text,
-    fontSize: 16,
+    flex: 1,
   },
-  modalCancel: {
-    alignSelf: 'flex-end',
-    paddingTop: 14,
-    paddingHorizontal: 8,
-  },
-});
+}));

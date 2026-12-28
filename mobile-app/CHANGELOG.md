@@ -5,6 +5,51 @@ that affect development, builds, or app behavior.
 
 ## Unreleased
 
+### Online check-in and history
+
+- The Scan QR tab now opens the camera and scans the lecturer's attendance
+  code using `react-native-vision-camera-barcode-scanner` 5.2.5, because the
+  VisionCamera 5 core cannot scan QR codes on Android. A native rebuild is
+  required.
+- Fix "No Camera device available!" when opening the scanner. The plugin's
+  `<CodeScanner>` view threw on any render where VisionCamera's camera list
+  had not loaded yet, which is always the case on its first render. The app
+  now passes the `'back'` position to `<Camera>` with the plugin's scanner
+  output, so the native session picks the camera; a real camera failure shows
+  a message instead of crashing. The scanner output is also built from a
+  constant format list, so re-renders no longer reconfigure the camera.
+- Check-in runs the QR code through the server challenge (aborted after
+  3 seconds), a biometric signature over the nonce, and verification, then
+  shows the server's verdict: present, recorded for review (with the reason),
+  or rejected. Nothing is shown as recorded unless the server returned it.
+- One check-in runs at a time, and a code whose verification was already sent
+  is not submitted again. A lost verification reply is retried once and then
+  checked against History.
+- One GPS fix and the connected Wi-Fi SSID/BSSID are captured at scan time.
+  Camera and location permission are requested before the camera opens;
+  refusing location still allows a check-in, which then goes to review.
+  Mock-location fixes are not sent.
+- History shows the student's records from the server, with paging, refresh,
+  and empty and error states. The demo banner, sample queue, and sample
+  history are removed; the Sync Queue tab says that offline check-in is not
+  available yet.
+- iOS deployment target raised from 15.1 to 15.5, which ML Kit barcode
+  scanning requires. Run `pod install` before the next iOS build.
+- Jest loads shared mocks for the camera, scanner, location, and NetInfo
+  modules from `src/config/jest-native-mocks.js`.
+
+### Online attendance signing
+
+- Add native `signAttendanceNonce` on Android and iOS, exposed as
+  `signAttendanceNonce()` in `src/native/biometricAttendance.ts`. It decodes
+  the server's base64url nonce on the device and signs its exact 32 bytes
+  after a biometric-only prompt, as the attendance API requires. The existing
+  text-signing methods are unchanged.
+- Android decodes the nonce with a strict, canonical base64url decoder that
+  works on API 24-25; Kotlin unit tests cover valid, padded, wrong-length,
+  and non-canonical input. The iOS change has not been compiled or run on a
+  Mac yet.
+
 ### Student dashboard navigation
 
 - Replace character-based dashboard and scanner symbols with Material Icons.
@@ -15,6 +60,12 @@ that affect development, builds, or app behavior.
 
 ### Temporary ngrok API testing
 
+- Detect the running ngrok tunnel automatically from the ngrok agent's local
+  API when Metro starts or a bundle is built, instead of a hardcoded URL in
+  `.env`. Any HTTPS subdomain of `ngrok-free.app`, `ngrok-free.dev`,
+  `ngrok.app`, `ngrok.dev` or `ngrok.io` is accepted. `MOBILE_API_ORIGIN` is
+  now only an optional override.
+- Send `ngrok-skip-browser-warning` on requests to ngrok hosts.
 - Replace the platform-specific hardcoded development API host with the
   allowlisted `MOBILE_API_ORIGIN` build-time setting from an ignored local
   `.env` file.

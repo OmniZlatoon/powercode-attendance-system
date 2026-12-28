@@ -6,6 +6,7 @@ import {
   getStudent,
   getStudentProfile,
   handleIdentityRequest,
+  listStaff,
   listStudents,
   loginStudent,
   loginStudentWithBiometrics,
@@ -40,7 +41,7 @@ identityRoutes.delete(
   deleteStudent,
 );
 identityRoutes.post('/auth/login', loginStaff);
-identityRoutes.get('/staff', requireStaffRoles('SUPER_ADMIN'), handleIdentityRequest);
+identityRoutes.get('/staff', requireStaffRoles('SUPER_ADMIN'), listStaff);
 identityRoutes.post('/staff', requireStaffRoles('ADMIN', 'SUPER_ADMIN'), createStaff);
 identityRoutes.patch(
   '/staff/:staff_id/role',

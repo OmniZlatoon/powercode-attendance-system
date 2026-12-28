@@ -128,9 +128,30 @@ class BiometricAttendanceModule(
   @ReactMethod
   fun signAttendance(message: String, studentId: String, promise: Promise) {
     signMessage(
-      message,
+      message.toByteArray(Charsets.UTF_8),
       studentId,
       "Confirm your biometric to sign attendance",
+      promise,
+      false,
+    )
+  }
+
+  /**
+   * Signs an online attendance challenge. The base64url nonce is decoded on
+   * the device and its exact 32 bytes are signed, as the API contract requires.
+   */
+  @ReactMethod
+  fun signAttendanceNonce(nonce: String, studentId: String, promise: Promise) {
+    val payload = try {
+      decodeAttendanceNonce(nonce)
+    } catch (error: DeviceKeyException) {
+      promise.reject(error.code, error.message, error)
+      return
+    }
+    signMessage(
+      payload,
+      studentId,
+      "Confirm your biometric to check in",
       promise,
       false,
     )
@@ -139,7 +160,7 @@ class BiometricAttendanceModule(
   @ReactMethod
   fun signBiometricLogin(message: String, studentId: String, promise: Promise) {
     signMessage(
-      message,
+      message.toByteArray(Charsets.UTF_8),
       studentId,
       "Confirm your biometric to sign in",
       promise,
@@ -148,7 +169,7 @@ class BiometricAttendanceModule(
   }
 
   private fun signMessage(
-    message: String,
+    payload: ByteArray,
     studentId: String,
     promptTitle: String,
     promise: Promise,
@@ -167,7 +188,7 @@ class BiometricAttendanceModule(
         BiometricDeviceKeyStore.prepareActiveSignature(
           reactContext,
           studentId,
-          message,
+          payload,
         )
       } catch (error: DeviceKeyException) {
         if (login && error.code == "KEY_INVALIDATED") {
@@ -188,7 +209,7 @@ class BiometricAttendanceModule(
           BiometricDeviceKeyStore.prepareActiveSignature(
             reactContext,
             studentId,
-            message,
+            payload,
           )
         },
       ) { signed ->

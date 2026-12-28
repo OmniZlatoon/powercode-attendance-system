@@ -68,7 +68,9 @@ describe('academic lecturer-course routes', () => {
       staff_id: '1',
       role: 'SUPER_ADMIN',
     }).token;
-    queryMock.mockResolvedValueOnce({ rows: [] } as never);
+    queryMock
+      .mockResolvedValueOnce({ rows: [] } as never)
+      .mockResolvedValueOnce({ rows: [] } as never);
 
     const response = await request(app)
       .post('/api/courses/999/lecturers/999')
@@ -76,6 +78,26 @@ describe('academic lecturer-course routes', () => {
 
     expect(response.status).toBe(404);
     expect(response.body.error.code).toBe('LECTURER_OR_COURSE_NOT_FOUND');
+  });
+
+  it('returns 200 without a second write when the lecturer is already assigned', async () => {
+    const token = createStaffAccessToken({
+      staff_id: '1',
+      role: 'SUPER_ADMIN',
+    }).token;
+    queryMock
+      .mockResolvedValueOnce({ rows: [] } as never)
+      .mockResolvedValueOnce({ rows: [{ staff_id: '21', course_id: '12' }] } as never);
+
+    const response = await request(app)
+      .post('/api/courses/12/lecturers/21')
+      .set('authorization', `Bearer ${token}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.assignment).toEqual({ staff_id: '21', course_id: '12' });
+    expect(queryMock).toHaveBeenCalledTimes(2);
+    expect(queryMock.mock.calls[1][0]).toMatch(/^\s*SELECT/);
+    expect(queryMock.mock.calls[1][1]).toEqual(['21', '12']);
   });
 
   it('removes an existing lecturer-course assignment', async () => {

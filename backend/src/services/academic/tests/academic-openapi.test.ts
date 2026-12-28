@@ -69,4 +69,73 @@ describe('academic OpenAPI contract', () => {
       'x-implementation-status': 'implemented',
     });
   });
+  it('documents course CRUD with request and response schemas', async () => {
+    const response = await request(app).get('/api/openapi.json');
+    const { paths, components } = response.body;
+
+    expect(paths['/courses'].post.requestBody.content['application/json'].schema).toEqual({
+      $ref: '#/components/schemas/CourseCreateRequest',
+    });
+    expect(paths['/courses'].post.responses['201'].content['application/json'].schema).toEqual({
+      $ref: '#/components/schemas/CourseResponse',
+    });
+    expect(paths['/courses/{course_id}'].get).toMatchObject({
+      operationId: 'getCourse',
+      'x-required-access': 'ADMIN_OR_SUPER_ADMIN',
+      'x-implementation-status': 'implemented',
+    });
+    expect(paths['/courses/{course_id}'].patch).toMatchObject({
+      operationId: 'updateCourse',
+      'x-required-access': 'SUPER_ADMIN',
+      'x-implementation-status': 'implemented',
+    });
+    expect(paths['/courses/{course_id}'].patch.responses).toHaveProperty('409');
+    expect(paths['/courses/{course_id}'].delete).toMatchObject({
+      operationId: 'deleteCourse',
+      'x-required-access': 'SUPER_ADMIN',
+      'x-implementation-status': 'implemented',
+    });
+    expect(paths['/courses/{course_id}'].delete.responses['409'].description).toContain(
+      'COURSE_HAS_SESSIONS',
+    );
+    expect(paths['/courses/{course_id}/lecturers'].get.operationId).toBe('listCourseLecturers');
+    expect(
+      paths['/courses/{course_id}/lecturers/{staff_id}'].post.responses,
+    ).toHaveProperty('200');
+
+    expect(components.schemas.CourseCreateRequest).toMatchObject({
+      required: ['course_name', 'course_code'],
+      additionalProperties: false,
+      properties: {
+        course_name: { maxLength: 200 },
+        course_code: { maxLength: 20 },
+      },
+    });
+    expect(components.schemas.CourseUpdateRequest.minProperties).toBe(1);
+    for (const name of [
+      'Course',
+      'CourseList',
+      'CourseDetailResponse',
+      'CourseLecturer',
+      'CourseLecturerList',
+      'CourseDeleteResponse',
+      'LecturerAssignmentResponse',
+    ]) {
+      expect(components.schemas).toHaveProperty(name);
+    }
+  });
+
+  it('resolves every schema reference in the academic paths', async () => {
+    const response = await request(app).get('/api/openapi.json');
+    const { paths, components } = response.body;
+    const academic = Object.entries(paths).filter(([path]) =>
+      /^\/(courses|departments)/.test(path),
+    );
+    const refs = JSON.stringify(academic).match(/#\/components\/schemas\/[A-Za-z]+/g) ?? [];
+
+    expect(refs.length).toBeGreaterThan(0);
+    for (const ref of new Set(refs)) {
+      expect(components.schemas).toHaveProperty(ref.split('/').pop() as string);
+    }
+  });
 });

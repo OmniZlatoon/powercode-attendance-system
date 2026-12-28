@@ -496,11 +496,25 @@ export const identityOpenApiPaths = {
   },
   '/staff': {
     get: {
-      ...plannedOperation('Identity', 'listStaff', 'List staff', 'SUPER_ADMIN'),
+      tags: ['Identity'],
+      operationId: 'listStaff',
+      summary: 'List staff',
+      security: [{ bearerAuth: [] }],
+      'x-required-access': 'SUPER_ADMIN',
+      'x-implementation-status': 'implemented',
       'x-contract-status': 'approved',
       description:
-        'Returns staff account metadata without password or credential fields. Only SUPER_ADMIN may list staff.',
-      parameters: pageParameters,
+        'Returns staff account metadata without password or credential fields, ordered by name. Only SUPER_ADMIN may list staff. Use `role=LECTURER` to find the `staff_id` to assign to a course.',
+      parameters: [
+        ...pageParameters,
+        {
+          name: 'role',
+          in: 'query',
+          required: false,
+          description: 'Only return staff with this role.',
+          schema: { type: 'string', enum: ['LECTURER', 'ADMIN', 'SUPER_ADMIN'] },
+        },
+      ],
       responses: {
         '200': {
           description: 'The paginated staff list.',
@@ -510,10 +524,9 @@ export const identityOpenApiPaths = {
             },
           },
         },
-        '400': errorResponse('Pagination parameters are invalid.'),
+        '400': errorResponse('`INVALID_PAGINATION` or `INVALID_STAFF_ROLE`.'),
         '401': errorResponse('A valid staff bearer token is required.'),
         '403': errorResponse('SUPER_ADMIN access is required.'),
-        '501': errorResponse('Staff listing is not implemented.'),
       },
     },
     post: {

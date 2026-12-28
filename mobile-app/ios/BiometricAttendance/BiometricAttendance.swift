@@ -176,13 +176,63 @@ class BiometricAttendance: NSObject {
     rejecter reject: RCTPromiseRejectBlock
   ) {
     signWithBiometrics(
-      message,
+      Data(message.utf8),
       reason: "Confirm your biometric to sign attendance.",
       missingKeyCode: "KEY_INVALIDATED",
       includeKeyId: false,
       resolve: resolve,
       reject: reject
     )
+  }
+
+  /// Signs an online attendance challenge. The base64url nonce is decoded on
+  /// the device and its exact 32 bytes are signed, as the API contract requires.
+  @objc
+  func signAttendanceNonce(
+    _ nonce: String,
+    studentId: String,
+    resolve resolve: RCTPromiseResolveBlock,
+    rejecter reject: RCTPromiseRejectBlock
+  ) {
+    guard let payload = Self.decodeAttendanceNonce(nonce) else {
+      reject(
+        "INVALID_SIGNING_PAYLOAD",
+        "The attendance challenge is invalid. Scan the QR code again.",
+        nil
+      )
+      return
+    }
+    signWithBiometrics(
+      payload,
+      reason: "Confirm your biometric to check in.",
+      missingKeyCode: "KEY_INVALIDATED",
+      includeKeyId: false,
+      resolve: resolve,
+      reject: reject
+    )
+  }
+
+  /// Strict unpadded base64url decoding of a 32-byte nonce. Rejects padding,
+  /// standard-base64 characters, non-canonical encodings, and other lengths.
+  static func decodeAttendanceNonce(_ value: String) -> Data? {
+    guard value.count == 43,
+          value.unicodeScalars.allSatisfy({
+            CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+              .contains($0)
+          }) else {
+      return nil
+    }
+    let standard = value
+      .replacingOccurrences(of: "-", with: "+")
+      .replacingOccurrences(of: "_", with: "/") + "="
+    guard let data = Data(base64Encoded: standard), data.count == 32 else {
+      return nil
+    }
+    let canonical = data.base64EncodedString()
+      .replacingOccurrences(of: "+", with: "-")
+      .replacingOccurrences(of: "/", with: "_")
+      .replacingOccurrences(of: "=", with: "")
+    return canonical == value ? data : nil
   }
 
   @objc
@@ -193,7 +243,7 @@ class BiometricAttendance: NSObject {
     rejecter reject: RCTPromiseRejectBlock
   ) {
     signWithBiometrics(
-      message,
+      Data(message.utf8),
       reason: "Confirm your biometric to sign in.",
       missingKeyCode: "KEY_NOT_AVAILABLE",
       includeKeyId: true,
@@ -203,14 +253,14 @@ class BiometricAttendance: NSObject {
   }
 
   private func signWithBiometrics(
-    _ message: String,
+    _ payload: Data,
     reason: String,
     missingKeyCode: String,
     includeKeyId: Bool,
     resolve: RCTPromiseResolveBlock,
     reject: RCTPromiseRejectBlock
   ) {
-    guard !message.isEmpty, message.lengthOfBytes(using: .utf8) <= 65_536 else {
+    guard !payload.isEmpty, payload.count <= 65_536 else {
       reject("INVALID_SIGNING_PAYLOAD", "The biometric signing payload is invalid.", nil)
       return
     }
@@ -242,7 +292,7 @@ class BiometricAttendance: NSObject {
         guard let signature = SecKeyCreateSignature(
           privateKey,
           .ecdsaSignatureMessageX962SHA256,
-          Data(message.utf8) as CFData,
+          payload as CFData,
           &signingError
         ) as Data? else {
           let error = signingError?.takeRetainedValue() as Error?

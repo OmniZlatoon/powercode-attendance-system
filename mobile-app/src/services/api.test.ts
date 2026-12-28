@@ -13,6 +13,7 @@ import {
   resolveApiBaseUrl,
   type StudentProfile,
 } from './api';
+import * as apiOrigin from './api-origin';
 
 const student: StudentProfile = {
   matricule_number: 'LMUI-26-0001',
@@ -63,6 +64,32 @@ describe('student API client', () => {
         expect(error).toMatchObject({ code: 'API_CONFIGURATION_ERROR' });
       }
     }
+  });
+
+  it('asks ngrok to skip its browser warning page only for ngrok hosts', async () => {
+    fetchMock.mockResolvedValue(response(200, { data: [] }));
+    await getDepartments();
+    expect(fetchMock.mock.calls[0][1]?.headers).not.toHaveProperty(
+      'ngrok-skip-browser-warning',
+    );
+  });
+
+  it('calls the saved ngrok address with the warning-skip header', async () => {
+    const originSpy = jest
+      .spyOn(apiOrigin, 'getApiOrigin')
+      .mockReturnValue('https://fresh-tunnel.ngrok-free.app');
+    fetchMock.mockResolvedValue(response(200, { data: [] }));
+    try {
+      await getDepartments();
+    } finally {
+      originSpy.mockRestore();
+    }
+    expect(String(fetchMock.mock.calls[0][0])).toBe(
+      'https://fresh-tunnel.ngrok-free.app/api/departments',
+    );
+    expect(fetchMock.mock.calls[0][1]?.headers).toMatchObject({
+      'ngrok-skip-browser-warning': 'true',
+    });
   });
 
   it('validates and returns the department list contract', async () => {
@@ -266,7 +293,9 @@ describe('student API client', () => {
       }),
     );
 
-    await expect(createDeviceEnrollmentChallenge('student-token')).resolves.toEqual({
+    await expect(
+      createDeviceEnrollmentChallenge('student-token'),
+    ).resolves.toEqual({
       challenge_id: 'c3c6b96f-1969-4dfb-90cc-dedbe185ff56',
       challenge: 'A'.repeat(43),
       expires_at: '2026-01-01T00:05:00.000Z',
@@ -289,7 +318,9 @@ describe('student API client', () => {
       }),
     );
 
-    await expect(createDeviceEnrollmentChallenge('student-token')).rejects.toMatchObject({
+    await expect(
+      createDeviceEnrollmentChallenge('student-token'),
+    ).rejects.toMatchObject({
       code: 'INVALID_RESPONSE',
     });
   });

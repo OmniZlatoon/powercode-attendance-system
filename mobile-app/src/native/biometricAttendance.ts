@@ -93,6 +93,7 @@ type NativeBiometricAttendanceModule = {
     registeredKeyId: string,
   ) => Promise<unknown>;
   signAttendance?: (message: string, studentId: string) => Promise<unknown>;
+  signAttendanceNonce?: (nonce: string, studentId: string) => Promise<unknown>;
   signBiometricLogin?: (message: string, studentId: string) => Promise<unknown>;
 };
 
@@ -316,6 +317,45 @@ export async function signAttendance(
   let result: unknown;
   try {
     result = await nativeModule.signAttendance(message, studentId);
+  } catch (error) {
+    throw mapNativeBiometricError(error);
+  }
+  if (!isDeviceSignature(result)) {
+    throw new Error('The native biometric module returned an invalid signature.');
+  }
+  return result;
+}
+
+/**
+ * Signs an online attendance challenge nonce (SRS FR-14). The native module
+ * decodes the base64url nonce and signs its exact 32 bytes after a fresh
+ * biometric-only prompt; the server rejects a signature over the text form.
+ */
+export async function signAttendanceNonce(
+  nonce: string,
+  studentId: string,
+): Promise<DeviceSignature> {
+  if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
+    throw new Error('Biometric signing is only supported on Android and iOS.');
+  }
+  if (!/^[A-Za-z0-9_-]{43}$/.test(nonce)) {
+    throw new BiometricDeviceError('INVALID_SIGNING_PAYLOAD');
+  }
+  if (!/^[A-Za-z0-9-]{1,30}$/.test(studentId)) {
+    throw new BiometricDeviceError('KEY_NOT_AVAILABLE');
+  }
+
+  const nativeModule: unknown = NativeModules.BiometricAttendance;
+  if (
+    !isNativeBiometricAttendanceModule(nativeModule) ||
+    typeof nativeModule.signAttendanceNonce !== 'function'
+  ) {
+    throw new Error('The native biometric signing module is not installed.');
+  }
+
+  let result: unknown;
+  try {
+    result = await nativeModule.signAttendanceNonce(nonce, studentId);
   } catch (error) {
     throw mapNativeBiometricError(error);
   }

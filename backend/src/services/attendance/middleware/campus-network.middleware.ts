@@ -1,8 +1,9 @@
 import { isIP } from 'node:net';
 import type { RequestHandler } from 'express';
+import { pool } from '../../../db/pool';
 import { HttpError } from '../../../middleware/http-error';
+import { loadCampusWifiBaseline } from '../models/campus-baseline';
 import { isIpWithinCampusNetwork } from '../models/campus-network.model';
-import { requireCampusWifiBaseline } from '../models/campus-baseline';
 
 export const requireCampusNetworkForOfflineSync: RequestHandler = async (
   request,
@@ -14,7 +15,14 @@ export const requireCampusNetworkForOfflineSync: RequestHandler = async (
     return;
   }
 
-  const baseline = requireCampusWifiBaseline();
+  const baseline = await loadCampusWifiBaseline(pool);
+  if (baseline.networks.length === 0) {
+    throw new HttpError(
+      503,
+      'CAMPUS_BASELINE_NOT_CONFIGURED',
+      'Campus network verification is unavailable until an administrator configures a campus Wi-Fi network.',
+    );
+  }
   const clientIp = request.ip;
   if (!clientIp || !isIP(clientIp)) {
     throw new HttpError(

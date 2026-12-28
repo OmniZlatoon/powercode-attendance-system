@@ -462,3 +462,42 @@ export async function recordLoginAudit(
     ],
   );
 }
+
+export interface StaffSummary {
+  staff_id: string;
+  staff_name: string;
+  email: string;
+  role: StaffRole;
+  is_active: boolean;
+  created_at: string;
+}
+
+/** Lists staff accounts without password or credential fields. */
+export async function listStaffAccounts(
+  limit: number,
+  offset: number,
+  role: StaffRole | null,
+): Promise<{ items: StaffSummary[]; has_more: boolean }> {
+  const result = await pool.query<Omit<StaffSummary, 'created_at'> & { created_at: Date | string }>(
+    `SELECT staff_id::text, staff_name, email, role, is_active, created_at
+       FROM identity.staff
+      WHERE ($3::text IS NULL OR role = $3::text)
+      ORDER BY staff_name ASC, staff_id ASC
+      LIMIT $1 OFFSET $2`,
+    [limit + 1, offset, role],
+  );
+  return {
+    items: result.rows.slice(0, limit).map((row) => ({
+      staff_id: row.staff_id,
+      staff_name: row.staff_name,
+      email: row.email,
+      role: row.role,
+      is_active: row.is_active,
+      created_at:
+        row.created_at instanceof Date
+          ? row.created_at.toISOString()
+          : new Date(row.created_at).toISOString(),
+    })),
+    has_more: result.rows.length > limit,
+  };
+}

@@ -1,9 +1,16 @@
 import { MOBILE_API_ORIGIN } from '@env';
+import { getApiOrigin, isNgrokHostname } from './api-origin';
 
 export const API_BASE_URL = MOBILE_API_ORIGIN?.trim()
   ? `${MOBILE_API_ORIGIN.trim().replace(/\/+$/, '')}/api`
   : '';
 const API_TIMEOUT_MS = 15_000;
+/**
+ * SRS FR-13 / NFR-07: an online challenge that is not issued within 3 s is
+ * abandoned so the student is not left waiting; Wave 4 adds the offline path.
+ */
+export const ATTENDANCE_CHALLENGE_TARGET_MS = 3_000;
+export const ATTENDANCE_CHALLENGE_TIMEOUT_MS = ATTENDANCE_CHALLENGE_TARGET_MS;
 
 export type ApiHealth = {
   status: 'ok';
@@ -88,6 +95,64 @@ export type QrSigningPublicKey = {
   use: 'sig';
 };
 
+export type AttendanceStatus = 'PRESENT' | 'REVIEW_REQUIRED' | 'REJECTED';
+
+export type AttendanceSyncMode =
+  | 'ONLINE_REALTIME'
+  | 'OFFLINE_CAMPUS_SYNC'
+  | 'MANUAL_EXCEPTION';
+
+export type AttendanceChallenge = {
+  challenge_id: string;
+  nonce: string;
+  expires_at: string;
+};
+
+export type GpsEvidence = {
+  latitude: number;
+  longitude: number;
+  accuracyM: number | null;
+};
+
+export type WifiEvidence = {
+  connected: boolean;
+  ssid: string | null;
+  bssid: string | null;
+};
+
+export type OnlineAttendanceVerificationInput = {
+  challenge_id: string;
+  signature: string;
+  gps: GpsEvidence | null;
+  wifi: WifiEvidence | null;
+};
+
+export type AttendanceRecord = {
+  id: string;
+  session_id: string;
+  sync_mode: AttendanceSyncMode;
+  status: AttendanceStatus;
+  signature_verified: boolean;
+  gps_verified: boolean | null;
+  wifi_verified: boolean | null;
+  scanned_at: string | null;
+  recorded_at: string;
+};
+
+export type AttendanceHistoryItem = AttendanceRecord & {
+  course_name: string;
+  course_code: string;
+  /** The session's lecture hall; null for sessions opened before halls. */
+  hall_name: string | null;
+  /** The approved campus network that verified the scan, if one did. */
+  wifi_network: string | null;
+};
+
+export type AttendanceHistoryPage = {
+  items: AttendanceHistoryItem[];
+  pagination: { limit: number; offset: number; has_more: boolean };
+};
+
 export class ApiClientError extends Error {
   readonly status: number;
   readonly code: string;
@@ -105,7 +170,7 @@ export function resolveApiBaseUrl(origin: string | undefined): string {
     new ApiClientError(
       0,
       'API_CONFIGURATION_ERROR',
-      'Set MOBILE_API_ORIGIN in mobile-app/.env to the HTTPS ngrok origin. Do not include /api.',
+      'No API address was found. Run `ngrok http 4000`, then restart Metro with `npm start -- --reset-cache` so the tunnel is detected.',
     );
   const value = origin?.trim();
   if (!value) {
@@ -258,7 +323,7 @@ function parseQrSigningPublicKeys(value: unknown): QrSigningPublicKey[] | null {
     if (
       !isRecord(candidate) ||
       Object.keys(candidate).some(
-        (key) => !['kid', 'kty', 'crv', 'x', 'alg', 'use'].includes(key),
+        key => !['kid', 'kty', 'crv', 'x', 'alg', 'use'].includes(key),
       ) ||
       typeof candidate.kid !== 'string' ||
       !/^[A-Za-z0-9._-]{1,64}$/.test(candidate.kid) ||
@@ -285,17 +350,114 @@ function parseQrSigningPublicKeys(value: unknown): QrSigningPublicKey[] | null {
   return keys;
 }
 
-async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
-  const baseUrl = resolveApiBaseUrl(MOBILE_API_ORIGIN);
+const DECIMAL_ID = /^[1-9]\d{0,18}$/;
+
+function isIsoTimestamp(value: unknown): value is string {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value));
+}
+
+function isNullableBoolean(value: unknown): value is boolean | null {
+  return value === null || typeof value === 'boolean';
+}
+
+function parseAttendanceChallenge(value: unknown): AttendanceChallenge | null {
+  if (
+    !isRecord(value) ||
+    typeof value.challenge_id !== 'string' ||
+    !DECIMAL_ID.test(value.challenge_id) ||
+    typeof value.nonce !== 'string' ||
+    !/^[A-Za-z0-9_-]{43}$/.test(value.nonce) ||
+    !isIsoTimestamp(value.expires_at)
+  ) {
+    return null;
+  }
+  return {
+    challenge_id: value.challenge_id,
+    nonce: value.nonce,
+    expires_at: value.expires_at,
+  };
+}
+
+function parseAttendanceRecord(value: unknown): AttendanceRecord | null {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== 'string' ||
+    !DECIMAL_ID.test(value.id) ||
+    typeof value.session_id !== 'string' ||
+    !DECIMAL_ID.test(value.session_id) ||
+    (value.sync_mode !== 'ONLINE_REALTIME' &&
+      value.sync_mode !== 'OFFLINE_CAMPUS_SYNC' &&
+      value.sync_mode !== 'MANUAL_EXCEPTION') ||
+    (value.status !== 'PRESENT' &&
+      value.status !== 'REVIEW_REQUIRED' &&
+      value.status !== 'REJECTED') ||
+    typeof value.signature_verified !== 'boolean' ||
+    !isNullableBoolean(value.gps_verified) ||
+    !isNullableBoolean(value.wifi_verified) ||
+    (value.scanned_at !== null && !isIsoTimestamp(value.scanned_at)) ||
+    !isIsoTimestamp(value.recorded_at)
+  ) {
+    return null;
+  }
+  return {
+    id: value.id,
+    session_id: value.session_id,
+    sync_mode: value.sync_mode,
+    status: value.status,
+    signature_verified: value.signature_verified,
+    gps_verified: value.gps_verified,
+    wifi_verified: value.wifi_verified,
+    scanned_at: value.scanned_at as string | null,
+    recorded_at: value.recorded_at,
+  };
+}
+
+function parseAttendanceHistoryItem(
+  value: unknown,
+): AttendanceHistoryItem | null {
+  const record = parseAttendanceRecord(value);
+  if (
+    !record ||
+    !isRecord(value) ||
+    typeof value.course_name !== 'string' ||
+    typeof value.course_code !== 'string'
+  ) {
+    return null;
+  }
+  const optionalText = (field: unknown) =>
+    typeof field === 'string' && field.length > 0 ? field : null;
+  return {
+    ...record,
+    course_name: value.course_name,
+    course_code: value.course_code,
+    hall_name: optionalText(value.hall_name),
+    wifi_network: optionalText(value.wifi_network),
+  };
+}
+
+async function requestJson(
+  path: string,
+  init?: RequestInit,
+  timeoutMs: number = API_TIMEOUT_MS,
+): Promise<unknown> {
+  const baseUrl = resolveApiBaseUrl(getApiOrigin());
+  // ngrok can answer with an HTML warning page instead of proxying the request;
+  // this header asks it to skip that page. Other hosts never receive it.
+  const tunnelHeaders: Record<string, string> = isNgrokHostname(
+    new URL(baseUrl).hostname,
+  )
+    ? { 'ngrok-skip-browser-warning': 'true' }
+    : {};
   let response: Response;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     response = await fetch(`${baseUrl}${path}`, {
       ...init,
       signal: controller.signal,
       headers: {
         Accept: 'application/json',
+        ...tunnelHeaders,
         ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
         ...init?.headers,
       },
@@ -329,7 +491,8 @@ async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
       );
     }
     const contentType =
-      response.headers.get('content-type')?.slice(0, 100) ?? 'missing content type';
+      response.headers.get('content-type')?.slice(0, 100) ??
+      'missing content type';
     throw new ApiClientError(
       response.status,
       'INVALID_RESPONSE',
@@ -378,7 +541,7 @@ export async function getDepartments(): Promise<Department[]> {
     );
   }
   const parsedDepartments = body.data.map(parseDepartment);
-  if (parsedDepartments.some((department) => department === null)) {
+  if (parsedDepartments.some(department => department === null)) {
     throw new ApiClientError(
       200,
       'INVALID_RESPONSE',
@@ -561,4 +724,113 @@ export async function getQrSigningPublicKeys(): Promise<QrSigningPublicKey[]> {
     );
   }
   return keys;
+}
+
+/**
+ * Exchanges a scanned QR token for a single-use nonce (FR-13). The request is
+ * aborted after {@link ATTENDANCE_CHALLENGE_TIMEOUT_MS}; a timeout surfaces as
+ * `REQUEST_TIMEOUT` so the caller can report that online check-in is
+ * unavailable instead of waiting.
+ */
+export async function createAttendanceChallenge(
+  accessToken: string,
+  qrToken: string,
+): Promise<AttendanceChallenge> {
+  const body = await requestJson(
+    '/attendance/challenges',
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ qr_token: qrToken }),
+    },
+    ATTENDANCE_CHALLENGE_TIMEOUT_MS,
+  );
+  const challenge = parseAttendanceChallenge(body);
+  if (!challenge) {
+    throw new ApiClientError(
+      200,
+      'INVALID_RESPONSE',
+      'The attendance challenge was invalid.',
+    );
+  }
+  return challenge;
+}
+
+/** Submits the biometric signature and scan-time presence evidence (FR-14). */
+export async function verifyOnlineAttendance(
+  accessToken: string,
+  input: OnlineAttendanceVerificationInput,
+): Promise<AttendanceRecord> {
+  const body = await requestJson('/attendance/verify', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({
+      sync_mode: 'ONLINE_REALTIME',
+      challenge_id: input.challenge_id,
+      signature: input.signature,
+      gps: input.gps,
+      wifi: input.wifi,
+    }),
+  });
+  const attendance = isRecord(body)
+    ? parseAttendanceRecord(body.attendance)
+    : null;
+  if (!attendance) {
+    throw new ApiClientError(
+      200,
+      'INVALID_RESPONSE',
+      'The attendance result was invalid. Check your history before scanning again.',
+    );
+  }
+  return attendance;
+}
+
+/** Loads the signed-in student's own attendance records, newest first (FR-21). */
+export async function getAttendanceHistory(
+  accessToken: string,
+  page: { limit?: number; offset?: number } = {},
+): Promise<AttendanceHistoryPage> {
+  const limit = page.limit ?? 50;
+  const offset = page.offset ?? 0;
+  if (
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > 100 ||
+    !Number.isInteger(offset) ||
+    offset < 0
+  ) {
+    throw new ApiClientError(
+      0,
+      'INVALID_PAGINATION',
+      'Pagination parameters are invalid.',
+    );
+  }
+  const body = await requestJson(
+    `/attendance/history?limit=${limit}&offset=${offset}`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+  if (
+    !isRecord(body) ||
+    !Array.isArray(body.items) ||
+    !isRecord(body.pagination) ||
+    typeof body.pagination.has_more !== 'boolean'
+  ) {
+    throw new ApiClientError(
+      200,
+      'INVALID_RESPONSE',
+      'The attendance history response was invalid.',
+    );
+  }
+  const items = body.items.map(parseAttendanceHistoryItem);
+  if (items.some(item => item === null)) {
+    throw new ApiClientError(
+      200,
+      'INVALID_RESPONSE',
+      'The attendance history contains invalid data.',
+    );
+  }
+  return {
+    items: items.filter((item): item is AttendanceHistoryItem => item !== null),
+    pagination: { limit, offset, has_more: body.pagination.has_more },
+  };
 }

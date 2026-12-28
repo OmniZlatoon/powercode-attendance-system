@@ -66,9 +66,9 @@ consumes the challenge, binds one active device, and writes an audit event.
 Enrollment does not require Android attestation-chain verification or Apple
 App Attest. It verifies the account, challenge, public key, and key possession,
 but does not independently prove hardware backing or biometric enforcement.
-Session creation requires an active lecturer assigned to the requested course,
-validates the lecture-hall coordinates and 30–50 m radius, and restricts the
-configured session subnet to the approved campus CIDRs.
+Session creation requires an active lecturer assigned to the requested course
+and an active lecture hall; the hall's centre and 10–50 m radius are copied
+into the session.
 Remaining unimplemented documented routes return an explicit HTTP 501 response;
 they do not simulate successful writes or authentication. In particular,
 attendance verification is still unimplemented and cannot create attendance
@@ -127,28 +127,29 @@ Attest values for this enrollment flow.
 
 ### Campus Wi-Fi and trusted proxy configuration
 
-The backend expects the verified baseline at runtime through
-`CAMPUS_WIFI_BASELINE_JSON`. Its shape is:
+Approved campus networks and lecture halls live in the database (migration
+010, `campus` schema) and are managed by ADMIN or SUPER_ADMIN through the API.
+They are not configured in environment variables; a leftover
+`CAMPUS_WIFI_BASELINE_JSON` is ignored with a startup warning.
 
-```json
-{
-  "networks": [
-    {
-      "ssid": "<exact surveyed SSID>",
-      "bssids": ["<approved access-point BSSID>"],
-      "cidrs": ["<approved campus CIDR>"]
-    }
-  ]
-}
-```
+1. `POST /api/wifi-configs` adds a network: `ssid`, its access-point `bssids`
+   and its address ranges `cidrs`. No Wi-Fi password is stored.
+2. `POST /api/lecture-halls` adds a hall: `hall_name`, the centre `latitude`
+   and `longitude` (6 decimals, measured with a phone at the centre of the
+   hall), and `geofence_radius_m` (10–50; for a rectangle, half its diagonal).
+3. `POST /api/lecture-halls/{hall_id}/networks/{wifi_config_id}` links them.
+   Links are many-to-many.
 
-Replace every placeholder with values confirmed by an authorized campus
-survey or network administrator. Do not invent values, scan networks without
-authorization, or commit actual SSIDs, BSSIDs, or campus ranges. Keep the JSON
-in the ignored local `backend/.env` or protected deployment configuration.
-Development may start without the baseline, but session creation and offline
-campus-sync checks then return HTTP 503. Production startup requires the
-baseline and validates its CIDRs against PostgreSQL.
+A lecturer opens a session with `{ course_id, hall_id }`; the server copies the
+hall's point and radius into the session. Location is verified when the
+Haversine distance from the scan-time fix to the hall centre is at most the
+radius; the phone's accuracy figure is not used. Wi-Fi is verified against the
+networks linked to the hall at check-in time. The offline campus-sync gate
+accepts only source addresses inside an active network's ranges and returns
+HTTP 503 while none is configured.
+
+Use values confirmed by an authorized campus survey or network administrator.
+They are stored only in the database, never in the repository.
 
 The API uses Express's server-observed `request.ip` for the offline campus gate.
 When deployed behind a reverse proxy, set `TRUSTED_PROXY_CIDRS` to the exact

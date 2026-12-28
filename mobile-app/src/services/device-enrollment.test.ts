@@ -96,9 +96,7 @@ it('retries the same pending registration after a lost response', async () => {
 
   await expect(
     registerDeviceForCurrentPlatform('student-token', 'LMUI-26-0001'),
-  ).rejects.toThrow(
-    'Connection lost after request.',
-  );
+  ).rejects.toThrow('Connection lost after request.');
   await expect(
     registerDeviceForCurrentPlatform('student-token', 'LMUI-26-0001'),
   ).resolves.toBeUndefined();
@@ -120,8 +118,6 @@ it('leaves the key pending when server proof verification fails', async () => {
 
   await expect(
     registerDeviceForCurrentPlatform('student-token', 'LMUI-26-0001'),
-  ).rejects.toThrow(
-    'The enrollment proof could not be verified.',
-  );
+  ).rejects.toThrow('The enrollment proof could not be verified.');
   expect(activateKey).not.toHaveBeenCalled();
 });
