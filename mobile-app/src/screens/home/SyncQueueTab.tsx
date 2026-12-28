@@ -5,6 +5,7 @@ import Text from '../../components/AppText';
 import ChipGroup from '../../components/ChipGroup';
 import EmptyState from '../../components/EmptyState';
 import SearchField from '../../components/SearchField';
+import { useNavClearance } from './BottomNav';
 import { makeStyles, useTheme } from '../../design/theme-store';
 import { radius, spacing, type } from '../../design/tokens';
 
@@ -24,11 +25,15 @@ const QUEUE_FILTERS: { value: QueueFilter; label: string }[] = [
 export default function SyncQueueTab() {
   const { colors } = useTheme();
   const styles = useStyles();
+  const navClearance = useNavClearance();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<QueueFilter>('all');
   return (
     <ScrollView
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[
+        styles.content,
+        { paddingBottom: navClearance + spacing.xxxl },
+      ]}
       keyboardShouldPersistTaps="handled"
       testID="queue-tab"
     >
@@ -76,7 +81,6 @@ export default function SyncQueueTab() {
 const useStyles = makeStyles(({ colors }) => ({
   content: {
     padding: spacing.xl,
-    paddingBottom: spacing.xxxl,
   },
   heading: {
     ...type.title,

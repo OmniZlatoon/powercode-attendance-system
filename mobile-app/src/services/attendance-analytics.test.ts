@@ -1,6 +1,7 @@
 import type { AttendanceHistoryItem, AttendanceStatus } from './api';
 import {
   activitySeries,
+  attendanceStreak,
   checkInTimeHistogram,
   courseBreakdown,
   startOfWeek,
@@ -49,7 +50,7 @@ describe('summarizeAttendance', () => {
     });
   });
 
-  it('counts verdicts, the month, and the latest present streak', () => {
+  it('counts verdicts, the month, and the streak', () => {
     const items = [
       record(1, 'PRESENT', new Date(2026, 10, 20, 9)),
       record(2, 'REJECTED', new Date(2026, 11, 1, 9)),
@@ -63,9 +64,82 @@ describe('summarizeAttendance', () => {
     expect(summary.review).toBe(1);
     expect(summary.rejected).toBe(1);
     expect(summary.presentRate).toBeCloseTo(0.6);
-    expect(summary.streak).toBe(2);
+    // 14-16 Dec is all present; the blocks back to 2 Dec are empty, and 2 Dec
+    // (under review) ends the streak.
+    expect(summary.streak).toBe(1);
     expect(summary.thisMonth).toBe(4);
     expect(summary.lastCheckIn).toEqual(new Date(2026, 11, 15, 9));
+  });
+});
+
+describe('attendanceStreak', () => {
+  // Blocks start on the first check-in's day. From 4 Dec they are 4-6 Dec,
+  // 7-9, 10-12, 13-15 and 16-18 Dec, the block containing now.
+  const day = (date: number, hour = 9) => new Date(2026, 11, date, hour);
+
+  it('is zero with no check-ins', () => {
+    expect(attendanceStreak([], now)).toEqual({
+      streak: 0,
+      currentBlock: null,
+    });
+  });
+
+  it('adds one for each 3-day block whose check-ins were all present', () => {
+    const items = [
+      record(1, 'PRESENT', day(4)),
+      record(2, 'PRESENT', day(8)),
+      record(3, 'PRESENT', day(11)),
+      record(4, 'PRESENT', day(13)),
+      record(5, 'PRESENT', day(16)),
+    ];
+    expect(attendanceStreak(items, now)).toEqual({
+      streak: 5,
+      currentBlock: { start: day(16, 0), end: day(19, 0), state: 'present' },
+    });
+  });
+
+  it('counts a block once however many check-ins it has', () => {
+    const items = [
+      record(1, 'PRESENT', day(13)),
+      record(2, 'PRESENT', day(14)),
+      record(3, 'PRESENT', day(14, 15)),
+      record(4, 'PRESENT', day(15)),
+    ];
+    expect(attendanceStreak(items, now).streak).toBe(1);
+  });
+
+  it('leaves the streak as it is across blocks without check-ins', () => {
+    const items = [record(1, 'PRESENT', day(4)), record(2, 'PRESENT', day(15))];
+    expect(attendanceStreak(items, now)).toEqual({
+      streak: 2,
+      currentBlock: { start: day(16, 0), end: day(19, 0), state: 'empty' },
+    });
+  });
+
+  it('ends at a block with a check-in under review or rejected', () => {
+    const items = [
+      record(1, 'PRESENT', day(4)),
+      record(2, 'PRESENT', day(7)),
+      record(3, 'REJECTED', day(8)),
+      record(4, 'PRESENT', day(10)),
+      record(5, 'PRESENT', day(14)),
+    ];
+    expect(attendanceStreak(items, now).streak).toBe(2);
+    const reviewed = [...items, record(6, 'REVIEW_REQUIRED', day(16, 8))];
+    expect(attendanceStreak(reviewed, now)).toEqual({
+      streak: 0,
+      currentBlock: { start: day(16, 0), end: day(19, 0), state: 'broken' },
+    });
+  });
+
+  it('restores the streak when a check-in under review is approved', () => {
+    const pending = [
+      record(1, 'PRESENT', day(10)),
+      record(2, 'REVIEW_REQUIRED', day(14)),
+    ];
+    expect(attendanceStreak(pending, now).streak).toBe(0);
+    const approved = [pending[0], record(2, 'PRESENT', day(14))];
+    expect(attendanceStreak(approved, now).streak).toBe(2);
   });
 });
 

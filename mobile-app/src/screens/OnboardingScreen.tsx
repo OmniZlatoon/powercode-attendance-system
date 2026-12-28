@@ -399,7 +399,7 @@ export default function OnboardingScreen({
                   : 'Create your account'}
               </AppText>
               <AppText style={styles.brandSubtitle}>
-                PowerCode Attendance · Landmark Metropolitan Institute, Buea
+                PowerCode Attendance
               </AppText>
             </FadeIn>
 

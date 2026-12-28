@@ -8,6 +8,7 @@ import FadeIn from '../../components/FadeIn';
 import Pagination from '../../components/Pagination';
 import SearchField from '../../components/SearchField';
 import Spinner from '../../components/Spinner';
+import { useNavClearance } from './BottomNav';
 import { makeStyles, useTheme } from '../../design/theme-store';
 import { spacing, type } from '../../design/tokens';
 import type { AttendanceHistoryItem } from '../../services/api';
@@ -50,6 +51,7 @@ export default function HistoryTab({
 }) {
   const { colors } = useTheme();
   const styles = useStyles();
+  const navClearance = useNavClearance();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [period, setPeriod] = useState<PeriodFilter>('all');
@@ -75,7 +77,10 @@ export default function HistoryTab({
 
   return (
     <ScrollView
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[
+        styles.content,
+        { paddingBottom: navClearance + spacing.xxxl },
+      ]}
       keyboardShouldPersistTaps="handled"
       refreshControl={
         <RefreshControl
@@ -212,7 +217,6 @@ export default function HistoryTab({
 const useStyles = makeStyles(({ colors }) => ({
   content: {
     padding: spacing.xl,
-    paddingBottom: spacing.xxxl,
   },
   heading: {
     ...type.title,

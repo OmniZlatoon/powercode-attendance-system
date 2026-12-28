@@ -226,7 +226,7 @@ export default function RecordDetailScreen({
               />
               <DetailRow
                 icon="wifi"
-                label="Wi-Fi network"
+                label="Classroom network"
                 testID="record-detail-wifi"
                 value={
                   item.wifi_network ??

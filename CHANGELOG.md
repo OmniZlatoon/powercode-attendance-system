@@ -16,6 +16,13 @@
 - Added sharing of an attendance record as an image from the record detail
   screen (`react-native-view-shot` and `react-native-share`; rebuild the
   APK).
+- Replaced the app icon and in-app logo with the PowerCode "P" logo. The
+  launcher icon is now an adaptive icon with a themed (monochrome) layer for
+  Android 13+, plus sharp legacy icons for older phones. Every size is drawn
+  by `mobile-app/scripts/generate-brand-assets.py`.
+- Added an info screen for the streak tile on the student dashboard. It
+  explains how the streak counts and shows the state of the current
+  three-day block; an X at the top left closes it.
 - Added a hall-survey tool, shown only to the test student account, that
   captures a hall's centre coordinates and the current network's range.
 - Attendance history now returns `hall_name` and `wifi_network`. The
@@ -65,6 +72,13 @@
   historical device IDs in audit and attendance records.
 
 ### Changed
+
+- The student streak now counts blocks of three days in which every
+  check-in was marked present. Days with no check-ins do not break it; any
+  check-in that is not present starts it again with the next block.
+- The bottom navigation bar now floats 20 dp above the bottom edge as a
+  borderless rounded bar that stays put while content scrolls under it.
+- Removed the "POWERCODE" label from the app header.
 
 - A lecturer now opens a session with `{ course_id, hall_id }`; the server
   copies the hall's centre and radius into the session. Manual coordinates,

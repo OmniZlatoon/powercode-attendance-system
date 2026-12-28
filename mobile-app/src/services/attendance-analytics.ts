@@ -8,7 +8,7 @@ export type AttendanceSummary = {
   rejected: number;
   /** Share of check-ins marked present, 0 to 1; null with no check-ins. */
   presentRate: number | null;
-  /** Consecutive most recent check-ins marked present. */
+  /** Consecutive 3-day blocks with every check-in present; see attendanceStreak. */
   streak: number;
   thisMonth: number;
   lastCheckIn: Date | null;
@@ -58,20 +58,98 @@ export function summarizeAttendance(
       thisMonth += 1;
     }
   }
-  let streak = 0;
-  for (const item of sorted) {
-    if (item.status !== 'PRESENT') break;
-    streak += 1;
-  }
   return {
     total: sorted.length,
     present,
     review,
     rejected,
     presentRate: sorted.length > 0 ? present / sorted.length : null,
-    streak,
+    streak: attendanceStreak(items, now).streak,
     thisMonth,
     lastCheckIn: sorted[0] ? recordDate(sorted[0]) : null,
+  };
+}
+
+/** Days in one streak block. */
+export const STREAK_BLOCK_DAYS = 3;
+
+/**
+ * How the block containing `now` stands: no check-ins yet, every check-in
+ * present so far, or at least one check-in under review or rejected.
+ */
+export type StreakBlockState = 'empty' | 'present' | 'broken';
+
+export type StreakInfo = {
+  /** Consecutive blocks, newest first, whose check-ins were all present. */
+  streak: number;
+  /**
+   * The block containing `now` (start inclusive, end exclusive); null before
+   * the first check-in.
+   */
+  currentBlock: { start: Date; end: Date; state: StreakBlockState } | null;
+};
+
+/** Whole local calendar days since the epoch, unaffected by daylight saving. */
+function dayNumber(date: Date): number {
+  return Math.round(
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000,
+  );
+}
+
+/**
+ * The attendance streak. Local calendar days are grouped into blocks of
+ * STREAK_BLOCK_DAYS, counted from the day of the first check-in. Going back
+ * from the newest block, each block whose check-ins were all PRESENT adds 1;
+ * a block with any check-in under review or rejected ends the streak. Blocks
+ * without check-ins (weekends, holidays) neither add to nor end it, because
+ * the app cannot tell a missed class from a day without classes.
+ */
+export function attendanceStreak(
+  items: AttendanceHistoryItem[],
+  now: Date = new Date(),
+): StreakInfo {
+  const dated = items
+    .map(item => ({ item, day: dayNumber(recordDate(item)) }))
+    .filter(({ day }) => Number.isFinite(day));
+  if (dated.length === 0) return { streak: 0, currentBlock: null };
+
+  const first = Math.min(...dated.map(({ day }) => day));
+  const blockOf = (day: number) =>
+    Math.floor((day - first) / STREAK_BLOCK_DAYS);
+  const blocks = new Map<number, boolean>();
+  for (const { item, day } of dated) {
+    const block = blockOf(day);
+    blocks.set(block, (blocks.get(block) ?? true) && item.status === 'PRESENT');
+  }
+
+  const nowBlock = blockOf(dayNumber(now));
+  let streak = 0;
+  for (let block = Math.max(nowBlock, ...blocks.keys()); block >= 0; block--) {
+    const allPresent = blocks.get(block);
+    if (allPresent === undefined) continue;
+    if (!allPresent) break;
+    streak += 1;
+  }
+
+  const firstDate = recordDate(dated.find(({ day }) => day === first)!.item);
+  const startDate = (block: number) =>
+    new Date(
+      firstDate.getFullYear(),
+      firstDate.getMonth(),
+      firstDate.getDate() + block * STREAK_BLOCK_DAYS,
+    );
+  const current = blocks.get(nowBlock);
+  return {
+    streak,
+    currentBlock:
+      nowBlock < 0
+        ? null
+        : {
+            start: startDate(nowBlock),
+            end: startDate(nowBlock + 1),
+            state:
+              current === undefined ? 'empty' : current ? 'present' : 'broken',
+          },
   };
 }
 
